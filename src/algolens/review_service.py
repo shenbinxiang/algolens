@@ -886,7 +886,7 @@ class ReviewService:
             return self._client.complete(prompt, model_tier=model_tier)
         except DeepSeekClientError as exc:
             raise ReviewProviderError(
-                "暂时无法连接模型服务，请稍后重试。"
+                f"模型服务调用失败：{exc}"
             ) from exc
 
     def _save_failed_run(

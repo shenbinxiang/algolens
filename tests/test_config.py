@@ -17,6 +17,8 @@ def test_config_defaults_without_env_file_or_key() -> None:
     assert str(settings.deepseek_base_url).rstrip("/") == "https://api.deepseek.com"
     assert settings.deepseek_model_fast == "deepseek-v4-flash"
     assert settings.deepseek_model_pro == "deepseek-v4-pro"
+    assert settings.deepseek_timeout_fast_seconds == 30
+    assert settings.deepseek_timeout_deep_seconds == 300
     assert settings.codeforces_api_key is None
     assert settings.codeforces_api_secret is None
     assert settings.codeforces_auth_enabled is False
@@ -39,6 +41,8 @@ def test_environment_overrides_dotenv_values(tmp_path: Path) -> None:
         environ={
             "DEEPSEEK_API_KEY": "environment-secret",
             "DEEPSEEK_MODEL_FAST": "environment-model",
+            "DEEPSEEK_TIMEOUT_FAST_SECONDS": "45",
+            "DEEPSEEK_TIMEOUT_DEEP_SECONDS": "420",
             "APP_ENV": "test",
         },
     )
@@ -47,6 +51,8 @@ def test_environment_overrides_dotenv_values(tmp_path: Path) -> None:
     assert settings.deepseek_api_key is not None
     assert settings.deepseek_api_key.get_secret_value() == "environment-secret"
     assert settings.deepseek_model_fast == "environment-model"
+    assert settings.deepseek_timeout_fast_seconds == 45
+    assert settings.deepseek_timeout_deep_seconds == 420
     assert settings.database_path == Path("data/from-file.db")
     assert settings.app_env == "test"
     assert "environment-secret" not in repr(settings)
@@ -99,6 +105,8 @@ def test_codeforces_credentials_must_be_configured_together(
     [
         ("DEEPSEEK_BASE_URL", "not-a-url"),
         ("DEEPSEEK_MODEL_FAST", ""),
+        ("DEEPSEEK_TIMEOUT_FAST_SECONDS", "0"),
+        ("DEEPSEEK_TIMEOUT_DEEP_SECONDS", "-1"),
         ("DATABASE_PATH", ""),
         ("APP_ENV", "staging"),
     ],
@@ -118,6 +126,8 @@ def test_app_starts_without_deepseek_key(
         "DEEPSEEK_BASE_URL",
         "DEEPSEEK_MODEL_FAST",
         "DEEPSEEK_MODEL_PRO",
+        "DEEPSEEK_TIMEOUT_FAST_SECONDS",
+        "DEEPSEEK_TIMEOUT_DEEP_SECONDS",
         "CODEFORCES_API_BASE_URL",
         "CODEFORCES_API_KEY",
         "CODEFORCES_API_SECRET",

@@ -49,8 +49,8 @@
 | 学习节奏 | guided | 偏好启发式交流，但模型可自主决定问题和解释数量 |
 | 学习节奏 | fast_locate | 偏好快速指出最可能的问题，结构和详细程度由模型决定 |
 | 学习节奏 | deep_diagnosis | 偏好系统分析题意、算法、正确性、复杂度、边界和实现 |
-| 思考模式 | fast | 关闭 DeepSeek 深度思考，优先低延迟 |
-| 思考模式 | deep | 开启 DeepSeek 深度思考，允许更长等待 |
+| 思考模式 | fast | 关闭 DeepSeek 深度思考，默认最多等待 30 秒 |
+| 思考模式 | deep | 开启 DeepSeek 深度思考，默认最多等待 5 分钟 |
 
 用户选择写入 `review_session`，每次 `agent_run` 的脱敏摘要也记录实际值。深度诊断不自动强制深度思考，最终以用户开关为准。
 
@@ -173,6 +173,8 @@ Agent 诊断
 
 - 快速模式：`DEEPSEEK_MODEL_FAST=deepseek-v4-flash`，显式关闭 thinking。
 - 深度模式：`DEEPSEEK_MODEL_PRO=deepseek-v4-pro`，显式开启 thinking。
+- 快速模式超时：`DEEPSEEK_TIMEOUT_FAST_SECONDS=30`。
+- 深度模式超时：`DEEPSEEK_TIMEOUT_DEEP_SECONDS=300`。
 - `DEEPSEEK_BASE_URL=https://api.deepseek.com`
 
 所有名称来自环境配置，业务代码不散落硬编码。
@@ -185,6 +187,8 @@ UI 进度来自确定性流水线，而不是伪造模型心理活动：
 ```
 
 用户停止等待后不保存半条 assistant message；已经提交的用户回答仍保留，可重新发起本轮调用。
+页面可持续更新上述真实阶段和本地计时，但不得把原始
+`reasoning_content`、模型 token 流或推测性的心理活动展示为“思考过程”。
 
 ## 12. Prompt 版本管理
 

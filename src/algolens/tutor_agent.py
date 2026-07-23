@@ -69,8 +69,8 @@ class DeepSeekClient:
         self,
         settings: Settings,
         *,
-        timeout_seconds: float = 30.0,
-        max_retries: int = 1,
+        timeout_seconds: float | None = None,
+        max_retries: int = 0,
         sdk_client: OpenAI | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -78,12 +78,22 @@ class DeepSeekClient:
             raise DeepSeekConfigurationError(
                 "未配置 DeepSeek API Key，添加后才能使用题目复盘。"
             )
-        if timeout_seconds <= 0:
+        if timeout_seconds is not None and timeout_seconds <= 0:
             raise ValueError("timeout_seconds must be positive")
         if max_retries < 0:
             raise ValueError("max_retries must not be negative")
 
-        self._timeout_seconds = timeout_seconds
+        self._timeout_seconds: dict[ModelTier, float] = (
+            {
+                "fast": timeout_seconds,
+                "pro": timeout_seconds,
+            }
+            if timeout_seconds is not None
+            else {
+                "fast": float(settings.deepseek_timeout_fast_seconds),
+                "pro": float(settings.deepseek_timeout_deep_seconds),
+            }
+        )
         self._clock = clock
         self._models: dict[ModelTier, str] = {
             "fast": settings.deepseek_model_fast,
@@ -92,7 +102,7 @@ class DeepSeekClient:
         self._sdk = sdk_client or OpenAI(
             api_key=settings.deepseek_api_key.get_secret_value(),
             base_url=str(settings.deepseek_base_url),
-            timeout=timeout_seconds,
+            timeout=max(self._timeout_seconds.values()),
             max_retries=max_retries,
         )
 
@@ -120,6 +130,7 @@ class DeepSeekClient:
         model = self._models[model_tier]
         thinking_mode: ThinkingMode = "fast" if model_tier == "fast" else "deep"
         thinking_type = "disabled" if thinking_mode == "fast" else "enabled"
+        timeout_seconds = self._timeout_seconds[model_tier]
         messages = prompt.as_chat_messages()
         started_at = self._clock()
         try:
@@ -128,7 +139,7 @@ class DeepSeekClient:
                 messages=messages,
                 response_format={"type": "json_object"},
                 extra_body={"thinking": {"type": thinking_type}},
-                timeout=self._timeout_seconds,
+                timeout=timeout_seconds,
             )
         except AuthenticationError as exc:
             raise DeepSeekAuthenticationError(
@@ -139,8 +150,17 @@ class DeepSeekClient:
                 "DeepSeek 请求过于频繁，请稍后重试。"
             ) from exc
         except APITimeoutError as exc:
+            timeout_text = (
+                f"{timeout_seconds / 60:g} 分钟"
+                if timeout_seconds >= 60 and timeout_seconds % 60 == 0
+                else f"{timeout_seconds:g} 秒"
+            )
+            mode_text = (
+                "深度思考" if thinking_mode == "deep" else "快速响应"
+            )
             raise DeepSeekTimeoutError(
-                "连接 DeepSeek 超时，请检查网络后重试。"
+                f"DeepSeek {mode_text}超时：超过 {timeout_text}仍未返回，"
+                "可以重试或切换思考模式。"
             ) from exc
         except APIConnectionError as exc:
             raise DeepSeekTransportError(

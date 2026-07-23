@@ -50,6 +50,8 @@ def _start_app(
         "DEEPSEEK_BASE_URL",
         "DEEPSEEK_MODEL_FAST",
         "DEEPSEEK_MODEL_PRO",
+        "DEEPSEEK_TIMEOUT_FAST_SECONDS",
+        "DEEPSEEK_TIMEOUT_DEEP_SECONDS",
         "CODEFORCES_API_BASE_URL",
         "CODEFORCES_API_KEY",
         "CODEFORCES_API_SECRET",
@@ -675,6 +677,11 @@ def test_feedback_upgrade_full_review_flow_from_source_to_confirmed_diagnosis(
     assert "int answer = 0;" in prompt_contexts[0]
     assert any(
         "模型调用耗时" in item.value
+        for item in app.caption
+    )
+    assert any(
+        "深度思考最多等待 5 分钟" in item.value
+        and "不展示模型原始内部思维链" in item.value
         for item in app.caption
     )
 

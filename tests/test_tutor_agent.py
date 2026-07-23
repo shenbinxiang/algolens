@@ -171,6 +171,32 @@ def test_pro_call_uses_configured_deep_model() -> None:
     assert result.output_tokens is None
 
 
+def test_default_timeout_is_five_minutes_only_for_deep_mode() -> None:
+    """Fast calls keep 30 seconds while deep calls can wait up to five minutes."""
+    requested_timeouts: dict[str, float] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        requested_timeouts[body["model"]] = request.extensions["timeout"]["read"]
+        return httpx.Response(200, json=_response())
+
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    sdk_client = OpenAI(
+        api_key=FAKE_KEY,
+        base_url="https://api.deepseek.test",
+        http_client=http_client,
+        max_retries=0,
+    )
+    with DeepSeekClient(_settings(), sdk_client=sdk_client) as client:
+        client.complete(_prompt(), model_tier="fast")
+        client.complete(_prompt(), model_tier="pro")
+
+    assert requested_timeouts == {
+        "fast-model": 30.0,
+        "pro-model": 300.0,
+    }
+
+
 def test_reasoning_content_is_discarded_before_result_or_persistence() -> None:
     """Private model reasoning never crosses the DeepSeek client boundary."""
     private_reasoning = "private-chain-of-thought-must-not-be-saved"
@@ -221,6 +247,26 @@ def test_timeout_is_mapped_to_safe_domain_error() -> None:
 
     assert FAKE_KEY not in str(captured.value)
     assert "synthetic review context" not in str(captured.value)
+
+
+def test_deep_timeout_names_the_five_minute_limit() -> None:
+    """A slow Pro request is distinguished from a connection failure."""
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("mock timeout", request=request)
+
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    sdk_client = OpenAI(
+        api_key=FAKE_KEY,
+        base_url="https://api.deepseek.test",
+        http_client=http_client,
+        max_retries=0,
+    )
+    with DeepSeekClient(_settings(), sdk_client=sdk_client) as client:
+        with pytest.raises(
+            DeepSeekTimeoutError,
+            match=r"深度思考超时.*5 分钟",
+        ):
+            client.complete(_prompt(), model_tier="pro")
 
 
 @pytest.mark.parametrize(

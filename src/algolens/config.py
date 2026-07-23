@@ -12,6 +12,7 @@ from pydantic import (
     AnyHttpUrl,
     BaseModel,
     ConfigDict,
+    Field,
     SecretStr,
     field_validator,
     model_validator,
@@ -27,6 +28,8 @@ class Settings(BaseModel):
     deepseek_base_url: AnyHttpUrl = "https://api.deepseek.com"
     deepseek_model_fast: str = "deepseek-v4-flash"
     deepseek_model_pro: str = "deepseek-v4-pro"
+    deepseek_timeout_fast_seconds: int = Field(default=30, ge=1, le=1_800)
+    deepseek_timeout_deep_seconds: int = Field(default=300, ge=1, le=1_800)
     codeforces_api_base_url: AnyHttpUrl = "https://codeforces.com/api"
     codeforces_api_key: SecretStr | None = None
     codeforces_api_secret: SecretStr | None = None
@@ -99,6 +102,8 @@ _ENV_TO_FIELD = {
     "DEEPSEEK_BASE_URL": "deepseek_base_url",
     "DEEPSEEK_MODEL_FAST": "deepseek_model_fast",
     "DEEPSEEK_MODEL_PRO": "deepseek_model_pro",
+    "DEEPSEEK_TIMEOUT_FAST_SECONDS": "deepseek_timeout_fast_seconds",
+    "DEEPSEEK_TIMEOUT_DEEP_SECONDS": "deepseek_timeout_deep_seconds",
     "CODEFORCES_API_BASE_URL": "codeforces_api_base_url",
     "CODEFORCES_API_KEY": "codeforces_api_key",
     "CODEFORCES_API_SECRET": "codeforces_api_secret",

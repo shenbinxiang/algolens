@@ -60,7 +60,7 @@ REVIEW_PROGRESS_LABELS = {
     "loading_review": "读取复盘记录",
     "retrieving_memory": "检索相关记忆",
     "building_context": "构建模型上下文",
-    "waiting_model": "等待模型返回",
+    "waiting_model": "模型正在分析复盘材料",
     "validating_output": "校验模型输出",
     "repair_retry": "准备一次修复重试",
     "saving_result": "保存已校验结果",
@@ -76,6 +76,18 @@ def format_thinking_mode(thinking_mode: ThinkingMode) -> str:
 def format_learning_pace(learning_pace: LearningPace) -> str:
     """Return the Chinese label shown for one persisted learning pace."""
     return LEARNING_PACE_LABELS[learning_pace]
+
+
+def render_thinking_mode_guidance(thinking_mode: ThinkingMode) -> None:
+    """Explain the selected timeout and the safe progress boundary."""
+    if thinking_mode == "deep":
+        timeout_text = "深度思考最多等待 5 分钟"
+    else:
+        timeout_text = "快速响应最多等待 30 秒"
+    st.caption(
+        f"{timeout_text}；调用期间会显示真实处理阶段和等待时间，"
+        "但不展示模型原始内部思维链。"
+    )
 
 
 def render_last_review_progress(session_id: int) -> None:
@@ -609,8 +621,12 @@ def render_review_start_form(
             format_func=format_thinking_mode,
             required=True,
             key="new_review_thinking_mode",
-            help="快速响应优先低延迟；深度思考会使用更强模型并可能等待更久。",
+            help=(
+                "快速响应优先低延迟，最多等待 30 秒；"
+                "深度思考使用更强模型，最多等待 5 分钟。"
+            ),
         )
+        render_thinking_mode_guidance(thinking_mode)
         outside_live_contest = st.checkbox(
             "我确认这不是正在进行中的比赛题；AlgoLens 不提供赛中 AI 辅助。"
         )
@@ -712,8 +728,12 @@ def render_active_review(
         format_func=format_thinking_mode,
         required=True,
         key=f"thinking_mode_{session.id}",
-        help="修改后从下一次 Tutor 调用开始生效，并作为新复盘的默认值。",
+        help=(
+            "修改后从下一次 Tutor 调用开始生效，并作为新复盘的默认值。"
+            "快速响应最多等待 30 秒；深度思考最多等待 5 分钟。"
+        ),
     )
+    render_thinking_mode_guidance(selected_thinking_mode)
     if selected_thinking_mode != session.thinking_mode:
         try:
             session_service.update_thinking_mode(
@@ -999,6 +1019,12 @@ def run_review_turn_with_status(
         if step != latest_step:
             status.write(f"{label} · {elapsed_text}")
             if event.stage == "waiting_model":
+                status.caption(
+                    "模型正在分析题面、思路和代码；"
+                    "快速响应最多等待 30 秒，深度思考最多等待 5 分钟。"
+                    "这里只展示真实处理阶段和等待时间，"
+                    "不展示模型原始内部思维链。"
+                )
                 status.caption(
                     "如需停止，可使用输入框的停止按钮或页面右上角 Stop；"
                     "未完成回复不会写入本地会话。"

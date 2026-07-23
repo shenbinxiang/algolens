@@ -292,6 +292,14 @@
 - 验收：“题目理解错误”“算法设计错误”可归一化为产品枚举；模型失败后可继续输入、重试或直接结束；直接结束保留会话且不写入长期画像。
 - 验证：真实失败输出只读回归可归一化为“读题错误/算法选择错误”；`.venv/bin/python -m pytest -q tests/test_validators.py tests/test_prompts.py tests/test_memory_service.py tests/test_app.py`（65 passed）；`.venv/bin/python -m pytest -q`（224 passed）；`.venv/bin/python -m compileall -q app.py src evals tests`；`.venv/bin/python evals/runner.py --help`；当前 Streamlit `/_stcore/health` 返回 `ok`。
 
+### [x] T068（P0）延长深度思考等待并明确安全进度
+
+- 依赖：T060、T067
+- 涉及：`config.py`、`tutor_agent.py`、`review_service.py`、`app.py`、`.env.example`、文档和测试
+- 内容：快速响应默认超时 30 秒，深度思考默认超时 300 秒；页面显示真实处理阶段和已等待时间，超时不再误报为连接失败。
+- 验收：两种模式使用各自超时；用户看到最长等待说明和持续进度；不展示或持久化原始 `reasoning_content`。
+- 验证：`.venv/bin/python -m pytest -q tests/test_config.py tests/test_tutor_agent.py tests/test_review_service.py tests/test_app.py`（64 passed）；`.venv/bin/python -m pytest -q`（228 passed）；`.venv/bin/python -m compileall -q app.py src evals tests`；`.venv/bin/python evals/runner.py --help`。
+
 ## Phase 7：发布准备
 
 ### [ ] T050（P1）统一错误、加载和空状态体验
