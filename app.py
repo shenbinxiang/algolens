@@ -326,10 +326,10 @@ def render_review_page(
     settings: Settings,
     dashboard_service: DashboardService,
 ) -> None:
-    """Render persisted review input, conversation, and bounded hint controls."""
+    """Render persisted review input and the autonomous Tutor conversation."""
     st.subheader("题目复盘")
     st.caption(
-        "粘贴题面和自己的代码，Tutor 每轮只推进一个思考步骤。"
+        "导入或填写题面和自己的代码，Tutor 会根据材料自主组织回复。"
     )
     if not settings.deepseek_enabled:
         st.warning(
@@ -598,8 +598,8 @@ def render_review_start_form(
             required=True,
             key="new_review_learning_pace",
             help=(
-                "引导学习一次问一个关键问题；快速定位直接给检查点；"
-                "深度诊断系统检查多个方面。三者都不会直接给完整代码。"
+                "引导学习偏重启发；快速定位偏重直接指出问题；"
+                "深度诊断偏重系统分析。它们是表达偏好，不限制回复结构。"
             ),
         )
         thinking_mode = st.segmented_control(
@@ -855,7 +855,7 @@ def render_active_review(
         st.rerun()
 
     answer = st.chat_input(
-        "回答 Tutor 的当前问题",
+        "继续说说你的想法或追问 Tutor",
         key=f"review_answer_{session.id}",
         max_chars=5_000,
         disabled=not model_enabled,

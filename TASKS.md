@@ -277,11 +277,12 @@
 - 验收：模型可自主给出多个相关问题、步骤、伪代码和短代码片段；旧版回复可恢复；结束复盘的结构化候选错因与用户确认闭环不变。
 - 验证：`.venv/bin/python -m pytest -q`（221 passed）；`.venv/bin/python -m compileall -q app.py src evals tests`；`.venv/bin/python evals/runner.py --help`；Streamlit `/_stcore/health` 返回 `ok`；虚拟环境未安装 Ruff，未执行 Ruff 检查。
 
-### [ ] T065（P0）完成用户反馈迭代集成与回归
+### [x] T065（P0）完成用户反馈迭代集成与回归
 
 - 依赖：T058、T059、T060、T061、T062、T063、T064、T066
 - 内容：推荐跳转 → 选择本人提交 → 导入题面/源码 → 选择节奏和思考模式 → 查看进度与自主回复 → 完成复盘。
 - 验收：新增主链路和所有失败回退通过自动化测试与人工 smoke test；现有 164 个测试无回归。
+- 验证：主链路 `AppTest` 覆盖本人源码预填、公开题面导入、节奏/思考选择、进度、自主回复、候选错因和用户确认；同步、导入、模型、停止等待和手动输入失败回退均有回归测试；`.venv/bin/python -m pytest -q tests/test_app.py`（17 passed）；`.venv/bin/python -m pytest -q`（221 passed）；`.venv/bin/python -m compileall -q app.py src evals tests`；`.venv/bin/python evals/runner.py --help`；隔离 Streamlit 健康检查返回 `ok`，内置浏览器检查四个页面、独立模式切换和空状态均正常且无控制台错误。
 
 ## Phase 7：发布准备
 
@@ -331,4 +332,4 @@
 
 ## 当前建议下一任务
 
-T065：完成用户反馈迭代集成与回归。它是当前依赖已满足、优先级最高的第一个未完成任务。
+T051：执行 secrets、隐私和危险能力检查。T065 完成后它是依赖已满足、优先级最高的发布准备任务。

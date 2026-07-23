@@ -134,6 +134,40 @@ def _insert_daily_plan(database_path: Path, *, remove_problem: bool = False) -> 
                 )
 
 
+def _insert_source_submission(database_path: Path, profile_id: int) -> None:
+    """Save one synthetic authenticated source row for review prefilling."""
+    with connect_database(database_path) as connection:
+        with connection:
+            problem_id = int(
+                connection.execute(
+                    """
+                    INSERT INTO problems (
+                        contest_id, problem_index, name, tags_json, updated_at
+                    ) VALUES (1, 'A', 'Theatre Square', '[]', ?)
+                    """,
+                    ("2026-07-22T06:00:00Z",),
+                ).lastrowid
+            )
+            connection.execute(
+                """
+                INSERT INTO submissions (
+                    submission_id, profile_id, problem_id, verdict, source_code,
+                    source_synced_at, submitted_at, synced_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    101,
+                    profile_id,
+                    problem_id,
+                    "WRONG_ANSWER",
+                    "int answer = 0;",
+                    "2026-07-22T06:00:00Z",
+                    "2026-07-22T05:00:00Z",
+                    "2026-07-22T06:00:00Z",
+                ),
+            )
+
+
 def _fill_review_form(app: AppTest) -> None:
     """Fill the review form with small synthetic, non-executable inputs."""
     next(item for item in app.text_input if item.label == "题目编号或链接").set_value(
@@ -410,14 +444,7 @@ def test_review_page_requires_import_confirmation_before_creating_session(
             prompt_version=prompt.prompt_version,
             raw_output=json.dumps(
                 {
-                    "stage": "理解题意",
-                    "assessment": "先核对输入含义。",
-                    "analysis_summary": ["检查方向：核对输入含义"],
-                    "next_question": "输入包含几个整数？",
-                    "hint_level": 0,
-                    "confidence": 0.8,
-                    "needs_more_information": False,
-                    "missing_information": [],
+                    "response": "先核对输入含义：输入包含几个整数？",
                 },
                 ensure_ascii=False,
             ),
@@ -526,14 +553,21 @@ def test_today_training_omits_link_when_saved_problem_is_missing(
     assert any("题目已不可用" in item.value for item in app.markdown)
 
 
-def test_review_page_creates_restores_escalates_and_completes_session(
+def test_feedback_upgrade_full_review_flow_from_source_to_confirmed_diagnosis(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """The main review UI persists its full workflow across fresh AppTest runs."""
+    """The integrated feedback flow reaches confirmed memory through the UI."""
     database_path = tmp_path / "app.db"
     profile_id = _insert_profile(database_path)
-    hint_levels = iter((0, 0, 1))
+    _insert_source_submission(database_path, profile_id)
+    monkeypatch.setattr(
+        ReviewProblemImportService,
+        "import_from_url",
+        lambda _service, _url: _imported_statement(),
+    )
+    requested_tiers: list[str] = []
+    prompt_contexts: list[str] = []
 
     def fake_complete(
         _client: DeepSeekClient,
@@ -541,38 +575,32 @@ def test_review_page_creates_restores_escalates_and_completes_session(
         *,
         model_tier: str = "fast",
     ) -> DeepSeekCallResult:
+        requested_tiers.append(model_tier)
+        prompt_contexts.append(prompt.user_context)
         if '"primary_error"' in prompt.user_context:
             raw_output = json.dumps(
                 {
-                    "summary": "遗漏了最小输入的处理。",
-                    "primary_error": "边界条件",
+                    "summary": "初始化值与题意要求不一致。",
+                    "primary_error": "初始化错误",
                     "secondary_errors": [],
                     "confidence": 0.82,
                     "evidence": [
-                        {"line": 1, "reason": "最小输入时结果需单独检查"}
+                        {"line": 1, "reason": "answer 被固定初始化为 0"}
                     ],
-                    "reflection_questions": ["提交前如何检查最小输入？"],
-                    "next_action": "手动模拟最小输入。",
+                    "reflection_questions": ["初值应该由哪条题意决定？"],
+                    "next_action": "用最小输入和一般输入分别检查初值。",
                 },
                 ensure_ascii=False,
             )
         else:
-            level = next(hint_levels)
             raw_output = json.dumps(
                 {
-                    "stage": "寻找性质",
-                    "assessment": (
-                        "先检查当前判断在最小输入下是否仍然成立。"
-                    ),
-                    "analysis_summary": [
-                        "检查方向：先手动检查最小输入",
-                        "提问原因：确认当前判断是否覆盖边界",
-                    ],
-                    "next_question": "当 n=1 时，你的判断会得到什么结果？",
-                    "hint_level": level,
-                    "confidence": 0.8,
-                    "needs_more_information": False,
-                    "missing_information": [],
+                    "response": (
+                        "我看到两个可以一起检查的方向：初始化和边界。\n\n"
+                        "1. answer 为什么从 0 开始？\n"
+                        "2. 最小输入时这个初值仍符合题意吗？\n\n"
+                        "伪代码：先从题意确定初值，再处理其余输入。"
+                    )
                 },
                 ensure_ascii=False,
             )
@@ -589,10 +617,39 @@ def test_review_page_creates_restores_escalates_and_completes_session(
         monkeypatch,
         tmp_path,
         deepseek_enabled=True,
+        codeforces_authenticated=True,
     )
 
-    _fill_review_form(app)
-    app.checkbox[0].check()
+    source_picker = next(
+        item
+        for item in app.selectbox
+        if item.label == "从本人 Codeforces 提交预填（可选）"
+    )
+    source_picker.select(101).run()
+    import_input = next(
+        item for item in app.text_input if item.label == "Codeforces 题目链接"
+    )
+    assert import_input.value == "https://codeforces.com/contest/1/problem/A"
+    next(button for button in app.button if button.label == "导入并预览").click()
+    app.run(timeout=10)
+
+    assert next(
+        item for item in app.text_area if item.label == "C++ 代码或关键片段"
+    ).value == "int answer = 0;"
+    assert next(item for item in app.text_area if item.label == "题面").value.startswith(
+        "Synthetic Sum"
+    )
+    next(item for item in app.text_area if item.label == "我的思路").set_value(
+        "我准备用一个变量累计答案。"
+    )
+    app.segmented_control[0].select("deep_diagnosis")
+    app.segmented_control[1].select("deep")
+    next(
+        item for item in app.checkbox if item.label.startswith("我确认这不是")
+    ).check()
+    next(
+        item for item in app.checkbox if item.label.startswith("我已核对导入")
+    ).check()
     next(button for button in app.button if button.label == "开始复盘").click()
     app.run(timeout=10)
 
@@ -602,6 +659,20 @@ def test_review_page_creates_restores_escalates_and_completes_session(
         assert session is not None
         messages = ReviewMessageRepository(connection).list_for_session(session.id)
     assert [message.role for message in messages] == ["assistant"]
+    assert session.problem_ref == "Codeforces 1A"
+    assert session.source_code == "int answer = 0;"
+    assert session.learning_pace == "deep_diagnosis"
+    assert session.thinking_mode == "deep"
+    assert messages[0].structured_data == {
+        "response": messages[0].content,
+    }
+    assert "两个可以一起检查的方向" in messages[0].content
+    assert "answer 为什么从 0 开始？" in messages[0].content
+    assert "最小输入时这个初值仍符合题意吗？" in messages[0].content
+    assert "伪代码" in messages[0].content
+    assert requested_tiers == ["pro"]
+    assert "Synthetic Sum" in prompt_contexts[0]
+    assert "int answer = 0;" in prompt_contexts[0]
     assert any(
         "模型调用耗时" in item.value
         for item in app.caption
@@ -611,33 +682,14 @@ def test_review_page_creates_restores_escalates_and_completes_session(
         monkeypatch,
         tmp_path,
         deepseek_enabled=True,
+        codeforces_authenticated=True,
     )
     assert not refreshed.exception
     assert any(button.label == "我卡住了" for button in refreshed.button)
     assert any(
-        "先检查当前判断" in item.value
+        "两个可以一起检查的方向" in item.value
         for item in refreshed.markdown
     )
-
-    next(
-        button for button in refreshed.button if button.label == "我卡住了"
-    ).click()
-    refreshed.run(timeout=10)
-    with connect_database(database_path) as connection:
-        first_stuck = ReviewSessionRepository(connection).get(session.id)
-    assert first_stuck is not None
-    assert first_stuck.stuck_count == 1
-    assert first_stuck.hint_level == 0
-
-    next(
-        button for button in refreshed.button if button.label == "我卡住了"
-    ).click()
-    refreshed.run(timeout=10)
-    with connect_database(database_path) as connection:
-        second_stuck = ReviewSessionRepository(connection).get(session.id)
-    assert second_stuck is not None
-    assert second_stuck.stuck_count == 2
-    assert second_stuck.hint_level == 1
 
     next(
         button for button in refreshed.button if button.label == "结束复盘"
@@ -651,6 +703,7 @@ def test_review_page_creates_restores_escalates_and_completes_session(
     assert completed.status == "completed"
     assert len(candidates) == 1
     assert candidates[0].user_status == "candidate"
+    assert requested_tiers == ["pro", "pro"]
 
     assert any(button.label == "诊断准确" for button in refreshed.button)
     next(
@@ -709,14 +762,7 @@ def test_review_pace_and_thinking_mode_restore_independently(
         requested_tiers.append(model_tier)
         raw_output = json.dumps(
             {
-                "stage": "寻找性质",
-                "assessment": "先检查最小输入。",
-                "analysis_summary": ["检查方向：手动检查最小输入"],
-                "next_question": "n=1 时会发生什么？",
-                "hint_level": 0,
-                "confidence": 0.8,
-                "needs_more_information": False,
-                "missing_information": [],
+                "response": "先检查最小输入：n=1 时会发生什么？",
             },
             ensure_ascii=False,
         )
@@ -785,15 +831,16 @@ def test_review_pace_and_thinking_mode_restore_independently(
     assert restored.segmented_control[1].value == "fast"
 
 
-def test_review_page_hides_database_summary_that_fails_fact_validation(
+def test_review_page_displays_saved_final_response_without_raw_reasoning(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """Even a structurally valid tampered row cannot bypass display checks."""
+    """The conversation renders only the saved final response field."""
     database_path = tmp_path / "app.db"
     profile_id = _insert_profile(database_path)
     created_at = datetime(2026, 7, 22, 6, tzinfo=timezone.utc)
-    marker = "这段伪造事实没有用户来源"
+    response = "这是通过最小安全校验后保存的最终回复。"
+    hidden_reasoning = "这段原始思维链不应出现在页面。"
     with connect_database(database_path) as connection:
         with connection:
             session = ReviewSessionRepository(connection).create(
@@ -811,18 +858,10 @@ def test_review_page_hides_database_summary_that_fails_fact_validation(
                 session.id,
                 ReviewMessageDraft(
                     role="assistant",
-                    content="请继续核对输入含义。",
+                    content=response,
                     structured_data={
-                        "stage": "理解题意",
-                        "assessment": "先核对输入含义。",
-                        "analysis_summary": [
-                            f"已确认：用户原话“{marker}”"
-                        ],
-                        "next_question": "输入包含几个数字？",
-                        "hint_level": 0,
-                        "confidence": 0.7,
-                        "needs_more_information": False,
-                        "missing_information": [],
+                        "response": response,
+                        "reasoning_content": hidden_reasoning,
                     },
                 ),
                 created_at,
@@ -831,7 +870,8 @@ def test_review_page_hides_database_summary_that_fails_fact_validation(
     app = _start_app(monkeypatch, tmp_path)
 
     assert not app.exception
-    assert all(marker not in item.value for item in app.markdown)
+    assert any(response in item.value for item in app.markdown)
+    assert all(hidden_reasoning not in item.value for item in app.markdown)
 
 
 def test_review_form_prefills_an_authenticated_local_submission(
@@ -841,35 +881,7 @@ def test_review_form_prefills_an_authenticated_local_submission(
     """Selecting an own-source row fills problem, verdict, and editable code."""
     database_path = tmp_path / "app.db"
     profile_id = _insert_profile(database_path)
-    with connect_database(database_path) as connection:
-        problem_id = int(
-            connection.execute(
-                """
-                INSERT INTO problems (
-                    contest_id, problem_index, name, tags_json, updated_at
-                ) VALUES (1, 'A', 'Theatre Square', '[]', ?)
-                """,
-                ("2026-07-22T06:00:00Z",),
-            ).lastrowid
-        )
-        connection.execute(
-            """
-            INSERT INTO submissions (
-                submission_id, profile_id, problem_id, verdict, source_code,
-                source_synced_at, submitted_at, synced_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                101,
-                profile_id,
-                problem_id,
-                "WRONG_ANSWER",
-                "int answer = 0;",
-                "2026-07-22T06:00:00Z",
-                "2026-07-22T05:00:00Z",
-                "2026-07-22T06:00:00Z",
-            ),
-        )
+    _insert_source_submission(database_path, profile_id)
 
     app = _start_app(monkeypatch, tmp_path)
     source_picker = next(
@@ -918,14 +930,7 @@ def test_failed_answer_call_keeps_answer_and_offers_retry(
             prompt_version=prompt.prompt_version,
             raw_output=json.dumps(
                 {
-                    "stage": "寻找性质",
-                    "assessment": "继续检查当前判断。",
-                    "analysis_summary": ["检查方向：检查当前判断"],
-                    "next_question": "最小输入时会发生什么？",
-                    "hint_level": 0,
-                    "confidence": 0.8,
-                    "needs_more_information": False,
-                    "missing_information": [],
+                    "response": "继续检查当前判断：最小输入时会发生什么？",
                 },
                 ensure_ascii=False,
             ),
