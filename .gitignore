@@ -1,0 +1,17 @@
+.DS_Store
+.env
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+.streamlit/secrets.toml
+.agents/skills/developing-with-streamlit
+.claude/skills/developing-with-streamlit
+data/*.db
+data/*.sqlite
+data/*.sqlite3
+data/exports/
+evals/results/

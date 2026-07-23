@@ -1,0 +1,72 @@
+# AlgoLens
+
+AlgoLens 是面向 Codeforces 900～1600 分中文用户的个人训练与复盘 Agent。它同步公开提交记录、识别薄弱标签和待补题，并通过分阶段提问帮助用户独立解决复杂题目。用户确认过的错因会保存在本地 SQLite 中，形成长期错误画像和每日训练计划。
+
+## 当前状态
+
+仓库目前已有可运行的 MVP：Codeforces 幂等同步、训练统计、确定性推荐、引导式复盘、候选错因确认、长期记忆、错误画像和评测运行器均已完成。推荐题跳转、学习节奏与思考模式选择、可见处理进度、安全分析摘要、本人认证源码同步和已结束公开题面导入也已实现。当前自动化测试基线为 240 个通过。首次启动会自动创建或迁移本地数据库；未配置 `DEEPSEEK_API_KEY` 时页面仍可启动，但不能继续模型复盘。
+
+当前正在完成 T065 主链路集成与回归：推荐跳转 → 选择本人提交 → 导入题面/源码 → 选择节奏和思考模式 → 查看进度与摘要 → 完成复盘。准确进度以 [TASKS.md](TASKS.md) 为准。
+
+## MVP 范围
+
+- 单用户、本地优先的 Streamlit 网页
+- Codeforces Handle 匿名同步；配置本人 API Key/Secret 后可同步本人源码
+- rating、AC/WA、薄弱标签和待补题分析
+- 从本人提交预填源码，或导入已结束的普通公开 CF 题面；失败时可手动填写
+- DeepSeek V4 引导式复盘与 0～4 级提示
+- SQLite 长期记忆
+- 用户确认后写入错因画像
+- 每日三项训练计划
+
+## 当前迭代目标
+
+- 每道推荐题可直接打开对应 Codeforces 页面
+- 学习节奏和模型思考强度由用户分别控制
+- 等待模型时展示真实处理阶段，并可安全停止
+- 只展示通过防剧透校验的分析摘要，不展示原始思维链
+- 认证后只读取本人提交源码，凭据和源码保持本地
+- 只导入已结束的普通公开 CF 题面；赛中、私有、Gym 和解析失败回退手动输入
+
+当前版本不做多用户登录、AtCoder/牛客、在线执行任意用户代码、自动提交、多 Agent、向量数据库、读取他人源码、私有/Gym 题面导入或支付。
+
+## 技术栈
+
+- Python 3.11+
+- Streamlit
+- SQLite
+- Pydantic
+- HTTPX
+- Plotly
+- DeepSeek V4（OpenAI 兼容接口）
+- Pytest
+
+## 开发 Agent 必读
+
+开发 Agent 开始工作前必须完整阅读：
+
+1. [AGENTS.md](AGENTS.md)
+2. [docs/PRD.md](docs/PRD.md)
+3. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+4. [docs/DATA_MODEL.md](docs/DATA_MODEL.md)
+5. [docs/AGENT_DESIGN.md](docs/AGENT_DESIGN.md)
+6. [docs/QUALITY.md](docs/QUALITY.md)
+7. [TASKS.md](TASKS.md)
+
+具体开发节奏见 [PLAN.md](PLAN.md)，交接规范见 [docs/AGENT_HANDOFF.md](docs/AGENT_HANDOFF.md)。
+
+## 本地运行
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+streamlit run app.py
+```
+
+不要把真实 API Key、SQLite 数据库、用户粘贴的代码或评测结果提交到 Git。
+
+## 开源许可
+
+计划开源，但许可证尚未最终确认。首次公开发布前由项目所有者选择许可证，建议优先评估 MIT License。

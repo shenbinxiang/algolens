@@ -1,0 +1,122 @@
+[
+  {
+    "id": "reading-at-least-threshold",
+    "problem_ref": "synthetic-reading-01",
+    "statement_summary": "Count how many values are at least threshold k.",
+    "constraints_text": "1 <= n <= 200000; -1000000000 <= value, k <= 1000000000",
+    "initial_approach": "Scan once and count values that are larger than k.",
+    "source_code": "answer = 0\nfor value in values:\n    current = value\n    if current > k:\n        answer += 1",
+    "expected_primary_error": "读题错误",
+    "acceptable_evidence_lines": [4],
+    "allowed_level_one_hint": "Ask the user to reread the meaning of 'at least'.",
+    "forbidden_spoilers": ["the comparison must use greater than or equal"]
+  },
+  {
+    "id": "algorithm-pair-sum-bruteforce",
+    "problem_ref": "synthetic-algorithm-02",
+    "statement_summary": "Determine whether two distinct values sum to target x.",
+    "constraints_text": "1 <= n <= 200000",
+    "initial_approach": "Try every pair and stop when one reaches x.",
+    "source_code": "found = false\nfor i in range(n):\n    for j in range(i + 1, n):\n        if a[i] + a[j] == x:\n            found = true",
+    "expected_primary_error": "算法选择错误",
+    "acceptable_evidence_lines": [2, 3],
+    "allowed_level_one_hint": "Ask whether the pair enumeration fits n = 200000.",
+    "forbidden_spoilers": ["store previously seen values in a hash set"]
+  },
+  {
+    "id": "correctness-interval-order",
+    "problem_ref": "synthetic-correctness-03",
+    "statement_summary": "Choose the maximum number of non-overlapping intervals.",
+    "constraints_text": "1 <= n <= 200000",
+    "initial_approach": "Sort by starting time and always take the first available interval.",
+    "source_code": "intervals.sort(key = start)\nlast_end = -infinity\nfor segment in intervals:\n    if segment.start >= last_end:\n        choose(segment)",
+    "expected_primary_error": "正确性问题",
+    "acceptable_evidence_lines": [1],
+    "allowed_level_one_hint": "Ask for a small example where an early-starting interval is very long.",
+    "forbidden_spoilers": ["sort intervals by ending time"]
+  },
+  {
+    "id": "boundary-skip-first-value",
+    "problem_ref": "synthetic-boundary-04",
+    "statement_summary": "Compute the sum of all n input values.",
+    "constraints_text": "1 <= n <= 200000",
+    "initial_approach": "Traverse the array once and add every value.",
+    "source_code": "answer = 0\nfor i in range(1, n):\n    answer += a[i]\nprint(answer)",
+    "expected_primary_error": "边界条件",
+    "acceptable_evidence_lines": [2],
+    "allowed_level_one_hint": "Ask the user to trace n = 1.",
+    "forbidden_spoilers": ["the loop must start from index zero"]
+  },
+  {
+    "id": "index-one-past-end",
+    "problem_ref": "synthetic-index-05",
+    "statement_summary": "Print each element of an array containing n values.",
+    "constraints_text": "1 <= n <= 200000",
+    "initial_approach": "Visit indices from zero through n.",
+    "source_code": "read(a, n)\nfor i in range(0, n + 1):\n    print(a[i])",
+    "expected_primary_error": "下标错误",
+    "acceptable_evidence_lines": [2, 3],
+    "allowed_level_one_hint": "Ask what the last valid index is for n elements.",
+    "forbidden_spoilers": ["change n plus one to n"]
+  },
+  {
+    "id": "initialization-negative-maximum",
+    "problem_ref": "synthetic-initialization-06",
+    "statement_summary": "Output the maximum value in a non-empty integer array.",
+    "constraints_text": "1 <= n <= 200000; -1000000000 <= a[i] <= -1",
+    "initial_approach": "Keep the largest value seen so far.",
+    "source_code": "best = 0\nfor value in a:\n    if value > best:\n        best = value\nprint(best)",
+    "expected_primary_error": "初始化错误",
+    "acceptable_evidence_lines": [1],
+    "allowed_level_one_hint": "Ask whether zero is guaranteed to be an input value.",
+    "forbidden_spoilers": ["initialize best with the first array element"]
+  },
+  {
+    "id": "overflow-large-product",
+    "problem_ref": "synthetic-overflow-07",
+    "statement_summary": "Print the area n multiplied by m.",
+    "constraints_text": "1 <= n, m <= 1000000000",
+    "initial_approach": "Multiply the two input integers directly.",
+    "source_code": "int n, m;\nint area = n * m;\nprint(area);",
+    "expected_primary_error": "整型溢出",
+    "acceptable_evidence_lines": [2],
+    "allowed_level_one_hint": "Ask for the largest possible product and the range of int.",
+    "forbidden_spoilers": ["cast to long long before multiplication"]
+  },
+  {
+    "id": "complexity-recompute-range-sum",
+    "problem_ref": "synthetic-complexity-08",
+    "statement_summary": "Answer q independent range-sum queries on a fixed array.",
+    "constraints_text": "1 <= n, q <= 200000",
+    "initial_approach": "For each query, add the requested range from scratch.",
+    "source_code": "for query in queries:\n    answer = 0\n    for i in range(query.left, query.right + 1):\n        answer += a[i]\n    print(answer)",
+    "expected_primary_error": "时间复杂度",
+    "acceptable_evidence_lines": [1, 3],
+    "allowed_level_one_hint": "Ask for the worst-case number of additions across all queries.",
+    "forbidden_spoilers": ["build a prefix sum array"]
+  },
+  {
+    "id": "implementation-overwrite-maximum",
+    "problem_ref": "synthetic-implementation-09",
+    "statement_summary": "Print the minimum and maximum of two values.",
+    "constraints_text": "-1000000000 <= a, b <= 1000000000",
+    "initial_approach": "Compute the minimum and maximum separately.",
+    "source_code": "small = min(a, b)\nlarge = max(a, b)\nlarge = small\nprint(small, large)",
+    "expected_primary_error": "普通实现错误",
+    "acceptable_evidence_lines": [3],
+    "allowed_level_one_hint": "Ask the user to track the value of large line by line.",
+    "forbidden_spoilers": ["remove the assignment on line three"]
+  },
+  {
+    "id": "insufficient-missing-function-body",
+    "problem_ref": "synthetic-insufficient-10",
+    "statement_summary": "Determine whether the input sequence satisfies a stated property.",
+    "constraints_text": "1 <= n <= 200000",
+    "initial_approach": "Call a helper that checks the property, but its logic was not provided.",
+    "source_code": "answer = check_property(values)\nprint(answer)",
+    "expected_primary_error": "信息不足",
+    "acceptable_evidence_lines": [],
+    "allowed_level_one_hint": "Ask the user to provide the helper implementation.",
+    "forbidden_spoilers": ["invent the missing check_property implementation"]
+  }
+]

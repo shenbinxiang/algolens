@@ -1,0 +1,8 @@
+streamlit
+plotly
+httpx
+pydantic
+python-dotenv
+openai
+pytest
+
