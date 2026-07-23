@@ -284,6 +284,14 @@
 - 验收：新增主链路和所有失败回退通过自动化测试与人工 smoke test；现有 164 个测试无回归。
 - 验证：主链路 `AppTest` 覆盖本人源码预填、公开题面导入、节奏/思考选择、进度、自主回复、候选错因和用户确认；同步、导入、模型、停止等待和手动输入失败回退均有回归测试；`.venv/bin/python -m pytest -q tests/test_app.py`（17 passed）；`.venv/bin/python -m pytest -q`（221 passed）；`.venv/bin/python -m compileall -q app.py src evals tests`；`.venv/bin/python evals/runner.py --help`；隔离 Streamlit 健康检查返回 `ok`，内置浏览器检查四个页面、独立模式切换和空状态均正常且无控制台错误。
 
+### [x] T067（P0）解除模型错误后的会话锁定
+
+- 依赖：T065、T066
+- 涉及：`models.py`、`prompts.py`、`validators.py`、`app.py`、文档和测试
+- 内容：结束诊断明确错误枚举并兼容常见同义词；待重试状态保留补充输入；增加不调用模型、也不生成候选错因的直接结束路径。
+- 验收：“题目理解错误”“算法设计错误”可归一化为产品枚举；模型失败后可继续输入、重试或直接结束；直接结束保留会话且不写入长期画像。
+- 验证：真实失败输出只读回归可归一化为“读题错误/算法选择错误”；`.venv/bin/python -m pytest -q tests/test_validators.py tests/test_prompts.py tests/test_memory_service.py tests/test_app.py`（65 passed）；`.venv/bin/python -m pytest -q`（224 passed）；`.venv/bin/python -m compileall -q app.py src evals tests`；`.venv/bin/python evals/runner.py --help`；当前 Streamlit `/_stcore/health` 返回 `ok`。
+
 ## Phase 7：发布准备
 
 ### [ ] T050（P1）统一错误、加载和空状态体验

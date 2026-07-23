@@ -155,6 +155,36 @@ def test_completed_review_creates_inactive_candidate_atomically(
     }
 
 
+def test_completion_accepts_common_reading_error_alias(
+    tmp_path: Path,
+) -> None:
+    """The real DeepSeek synonym no longer traps an otherwise valid review."""
+    database_path = tmp_path / "algolens.db"
+    _, session_id = _seed_session(database_path)
+    client = FakeTutorClient(
+        [
+            _call(
+                _summary(
+                    primary_error="题目理解错误",
+                    secondary_errors=["算法设计错误"],
+                )
+            )
+        ]
+    )
+
+    result = MemoryService(
+        database_path,
+        client,
+        now=lambda: NOW,
+    ).complete_review(session_id)
+
+    assert result.repaired is False
+    assert result.session.status == "completed"
+    assert result.candidate.error_type == "读题错误"
+    assert result.output.secondary_errors == ("算法选择错误",)
+    assert len(client.prompts) == 1
+
+
 def test_deep_review_completion_uses_pro_and_traces_mode(tmp_path: Path) -> None:
     """The final candidate diagnosis follows the session's persisted deep choice."""
     database_path = tmp_path / "algolens.db"

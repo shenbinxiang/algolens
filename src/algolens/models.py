@@ -423,7 +423,14 @@ ReviewErrorType: TypeAlias = Literal[
     "普通实现错误",
     "信息不足",
 ]
+REVIEW_ERROR_TYPE_ALIASES: dict[str, ReviewErrorType] = {
+    "题目理解错误": "读题错误",
+    "算法设计错误": "算法选择错误",
+}
+
 AgentValidationStatus: TypeAlias = Literal["passed", "failed", "retried"]
+
+
 class ReviewSessionDraft(BaseModel):
     """Validated user input required to begin one guided review."""
 
@@ -543,6 +550,27 @@ class ReviewSummaryOutput(BaseModel):
     evidence: tuple[ReviewErrorEvidence, ...]
     reflection_questions: tuple[str, ...] = Field(min_length=1, max_length=3)
     next_action: str = Field(min_length=1)
+
+    @field_validator("primary_error", mode="before")
+    @classmethod
+    def normalize_primary_error_alias(cls, value: object) -> object:
+        """Map a common model synonym to the primary product enum."""
+        if not isinstance(value, str):
+            return value
+        return REVIEW_ERROR_TYPE_ALIASES.get(value, value)
+
+    @field_validator("secondary_errors", mode="before")
+    @classmethod
+    def normalize_secondary_error_aliases(cls, value: object) -> object:
+        """Map aliases while preserving strict tuple validation."""
+        if not isinstance(value, (list, tuple)):
+            return value
+        return tuple(
+            REVIEW_ERROR_TYPE_ALIASES.get(item, item)
+            if isinstance(item, str)
+            else item
+            for item in value
+        )
 
 
 class ReviewTurnResult(BaseModel):

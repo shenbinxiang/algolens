@@ -7,9 +7,11 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import get_args
 
 from algolens.models import (
     LearningPace,
+    ReviewErrorType,
     ReviewMessage,
     ReviewSession,
 )
@@ -25,10 +27,13 @@ _PROMPT_VERSION_PATTERN = re.compile(r"^[a-z][a-z0-9-]*-v[1-9][0-9]*$")
 _RESPONSE_CONTRACT = {
     "response": "根据当前材料自主组织的 Tutor 回复",
 }
+_REVIEW_ERROR_TYPE_TEXT = "、".join(get_args(ReviewErrorType))
 _SUMMARY_RESPONSE_CONTRACT = {
     "summary": "本次复盘的简短总结",
-    "primary_error": "一个固定枚举错误类型",
-    "secondary_errors": ["最多两个不重复的次要错误类型"],
+    "primary_error": f"只能是：{_REVIEW_ERROR_TYPE_TEXT}",
+    "secondary_errors": [
+        f"最多两个不重复的次要错误类型；每项只能是：{_REVIEW_ERROR_TYPE_TEXT}"
+    ],
     "confidence": "0 到 1 的数字",
     "evidence": [{"line": "正整数行号", "reason": "该行如何支持诊断"}],
     "reflection_questions": ["一到三个复盘问题"],

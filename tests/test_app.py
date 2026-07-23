@@ -692,7 +692,7 @@ def test_feedback_upgrade_full_review_flow_from_source_to_confirmed_diagnosis(
     )
 
     next(
-        button for button in refreshed.button if button.label == "结束复盘"
+        button for button in refreshed.button if button.label == "结束并生成错因"
     ).click()
     refreshed.run()
     with connect_database(database_path) as connection:
@@ -960,6 +960,8 @@ def test_failed_answer_call_keeps_answer_and_offers_retry(
 
     refreshed = _start_app(monkeypatch, tmp_path, deepseek_enabled=True)
     assert any(button.label == "重试本轮" for button in refreshed.button)
+    assert any(button.label == "直接结束" for button in refreshed.button)
+    assert len(refreshed.chat_input) == 1
     next(button for button in refreshed.button if button.label == "重试本轮").click()
     refreshed.run(timeout=10)
 
@@ -977,6 +979,46 @@ def test_failed_answer_call_keeps_answer_and_offers_retry(
         for message in messages_after_retry
     ) == 1
     assert call_count == 3
+
+
+def test_review_can_end_without_model_or_candidate(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """A saved local session can always close without calling DeepSeek."""
+    database_path = tmp_path / "app.db"
+    profile_id = _insert_profile(database_path)
+    created_at = datetime(2026, 7, 23, 6, tzinfo=timezone.utc)
+    with connect_database(database_path) as connection:
+        with connection:
+            session = ReviewSessionRepository(connection).create(
+                profile_id,
+                ReviewSessionDraft(
+                    problem_ref="Codeforces 1A",
+                    statement_text="synthetic statement",
+                    constraints_text="1 <= n <= 10",
+                    source_code="int answer = 0;",
+                    initial_approach="synthetic approach",
+                ),
+                created_at,
+            )
+
+    app = _start_app(monkeypatch, tmp_path, deepseek_enabled=False)
+    direct_end = next(
+        button for button in app.button if button.label == "直接结束"
+    )
+    assert not direct_end.disabled
+
+    direct_end.click()
+    app.run()
+
+    with connect_database(database_path) as connection:
+        completed = ReviewSessionRepository(connection).get(session.id)
+        candidates = ReviewErrorRepository(connection).list_for_session(session.id)
+    assert completed is not None
+    assert completed.status == "completed"
+    assert candidates == ()
+    assert any("未生成候选错因" in item.value for item in app.success)
 
 
 def test_error_profile_page_shows_only_user_approved_sources(

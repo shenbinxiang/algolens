@@ -5,16 +5,18 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Sequence
-from typing import TypeVar
+from typing import TypeVar, get_args
 
 from pydantic import BaseModel, ValidationError
 
 from algolens.models import (
+    ReviewErrorType,
     ReviewSummaryOutput,
     TutorTurnOutput,
 )
 
 _OutputModel = TypeVar("_OutputModel", bound=BaseModel)
+_REVIEW_ERROR_TYPE_TEXT = "、".join(get_args(ReviewErrorType))
 
 _FULL_SUBMISSION_PATTERNS = (
     re.compile(r"#\s*include\s*[<\"]", re.IGNORECASE),
@@ -114,6 +116,16 @@ def _parse_output(raw_output: str, model: type[_OutputModel]) -> _OutputModel:
             for item in errors
         ):
             safe_error = "证据行号必须是正整数"
+        elif model is ReviewSummaryOutput and any(
+            item["type"] == "literal_error"
+            and item["loc"]
+            and item["loc"][0] in {"primary_error", "secondary_errors"}
+            for item in errors
+        ):
+            safe_error = (
+                "primary_error 和 secondary_errors 只能是："
+                f"{_REVIEW_ERROR_TYPE_TEXT}"
+            )
         else:
             safe_error = "输出结构不符合约定"
         raise AgentOutputValidationError((safe_error,)) from exc

@@ -169,6 +169,8 @@ def test_build_review_summary_prompt_uses_final_diagnosis_contract() -> None:
     assert '"primary_error"' in prompt.user_context
     assert '"evidence"' in prompt.user_context
     assert '"next_question"' not in prompt.user_context
+    assert "读题错误、算法选择错误、正确性问题" in prompt.user_context
+    assert "普通实现错误、信息不足" in prompt.user_context
 
 
 def test_build_tutor_prompt_keeps_only_five_recent_dialogue_rounds() -> None:

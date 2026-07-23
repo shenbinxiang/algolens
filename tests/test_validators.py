@@ -152,10 +152,36 @@ def test_valid_review_summary_returns_typed_diagnosis() -> None:
     assert result.evidence[0].line == 3
 
 
+def test_review_summary_normalizes_common_reading_error_alias() -> None:
+    """DeepSeek's natural synonym maps to the persisted product enum."""
+    result = validate_review_summary(
+        _summary(
+            primary_error="题目理解错误",
+            secondary_errors=["算法设计错误"],
+        ),
+        source_line_count=5,
+    )
+
+    assert result.primary_error == "读题错误"
+    assert result.secondary_errors == ("算法选择错误",)
+
+
+def test_unknown_review_error_reports_the_allowed_enum() -> None:
+    """The repair retry receives an actionable error instead of a generic shape error."""
+    with pytest.raises(AgentOutputValidationError) as captured:
+        validate_review_summary(
+            _summary(primary_error="凭感觉猜错"),
+            source_line_count=5,
+        )
+
+    assert "primary_error 和 secondary_errors 只能是" in str(captured.value)
+    assert "读题错误" in str(captured.value)
+    assert "信息不足" in str(captured.value)
+
+
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"primary_error": "凭感觉猜错"},
         {"secondary_errors": ["下标错误", "初始化错误", "整型溢出"]},
         {"confidence": -0.1},
     ],

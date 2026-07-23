@@ -101,10 +101,9 @@ UI 只展示确定性的处理阶段，例如读取记录、检索记忆、等�
 
 ```text
 复盘结束
-→ Agent 生成候选错因
-→ 用户确认/修改/否定
-→ 保存 feedback
-→ 只有确认项写入 active review_errors
+├─ 生成诊断 → Agent 生成候选错因 → 用户确认/修改/否定
+│            → 保存 feedback → 只有确认项写入 active review_errors
+└─ 直接结束 → 仅把会话标记 completed，不生成 review_error
 → 重新计算错误画像和检查清单
 ```
 
@@ -130,6 +129,7 @@ MVP 单用户，不引入队列、Redis 或 Celery。
 - 普通公开题面可设置有限 TTL 的本地缓存；失败结果不长期缓存。
 - DeepSeek 调用使用明确超时，最多一次修复重试。
 - Streamlit 使用 `st.status` 呈现阶段；用户停止等待时不得保存未完成回复。
+- 待重试状态继续显示输入框和直接结束入口，不把用户锁在模型调用上。
 - Streamlit session state 只保存页面状态，持久数据进入 SQLite。
 
 ## 7. 后续演进边界

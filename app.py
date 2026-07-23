@@ -757,14 +757,25 @@ def render_active_review(
     if retry_options is not None:
         st.warning(
             "上一轮操作已经保存在本机，但还没有 Tutor 回复。"
-            "可以直接重试，不需要再次输入。"
+            "你可以重试、补充说明，或者直接结束并保留当前记录。"
         )
-        if st.button(
-            "重试本轮",
-            type="primary",
-            icon=":material/refresh:",
-            disabled=not model_enabled,
-        ):
+        with st.container(horizontal=True):
+            retry_turn = st.button(
+                "重试本轮",
+                type="primary",
+                icon=":material/refresh:",
+                disabled=not model_enabled,
+            )
+            direct_end = st.button(
+                "直接结束",
+                key=f"direct_end_pending_{session.id}",
+                icon=":material/stop_circle:",
+                help="保存当前会话，但不调用模型生成候选错因。",
+            )
+        if direct_end:
+            end_review_without_candidate(session_service, session.id)
+            return
+        if retry_turn:
             try:
                 run_review_turn_with_status(
                     settings,
@@ -780,6 +791,21 @@ def render_active_review(
             "等待期间可点击停止按钮；停止只中断本地等待，"
             "不会保存未完成的 Tutor 回复。"
         )
+        answer = st.chat_input(
+            "补充说明或换一种问法",
+            key=f"review_retry_answer_{session.id}",
+            max_chars=5_000,
+            disabled=not model_enabled,
+            submit_mode="stop",
+        )
+        if answer:
+            submit_review_action(
+                settings,
+                session_service,
+                session.id,
+                "answer",
+                content=answer,
+            )
         return
 
     if not any(message.role == "assistant" for message in page_state.messages):
@@ -820,10 +846,16 @@ def render_active_review(
             disabled=not model_enabled,
         )
         end_review = st.button(
-            "结束复盘",
+            "结束并生成错因",
             key=f"complete_review_{session.id}",
             icon=":material/stop_circle:",
             disabled=not model_enabled,
+        )
+        direct_end = st.button(
+            "直接结束",
+            key=f"direct_end_{session.id}",
+            icon=":material/stop_circle:",
+            help="保存当前会话，但不调用模型生成候选错因。",
         )
 
     selected_action: ReviewAction | None = None
@@ -841,6 +873,9 @@ def render_active_review(
             session.id,
             selected_action,
         )
+        return
+    if direct_end:
+        end_review_without_candidate(session_service, session.id)
         return
     if end_review:
         with st.spinner("正在生成候选错因并结束复盘……"):
@@ -900,6 +935,22 @@ def submit_review_action(
     except (ReviewServiceError, DeepSeekClientError) as exc:
         st.error(f"{exc} 你的操作已保存在本机，可以稍后重试。")
         return
+    st.rerun()
+
+
+def end_review_without_candidate(
+    session_service: ReviewSessionService,
+    session_id: int,
+) -> None:
+    """Complete a local review without requiring a model-generated diagnosis."""
+    try:
+        session_service.complete_session(session_id)
+    except ReviewServiceError as exc:
+        st.error(str(exc))
+        return
+    st.session_state["review_notice"] = (
+        "复盘记录已保存并结束；本次未生成候选错因。"
+    )
     st.rerun()
 
 
