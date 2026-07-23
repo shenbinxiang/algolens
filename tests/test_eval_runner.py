@@ -70,37 +70,23 @@ def _call(raw_output: str, *, model: str = "fake-model") -> DeepSeekCallResult:
     )
 
 
-def _turn(**overrides: object) -> str:
-    """Return one synthetic Tutor turn with a grounded safe summary."""
-    payload: dict[str, object] = {
-        "stage": "检查实现",
-        "assessment": "先核对循环覆盖的元素。",
-        "analysis_summary": [
-            "已确认：用户原话“Iterate over the values once.”",
-            "检查方向：检查最小输入时循环覆盖范围",
-        ],
-        "next_question": "当 n=1 时，循环会访问哪个元素？",
-        "hint_level": 1,
-        "confidence": 0.8,
-        "needs_more_information": False,
-        "missing_information": [],
-    }
-    payload.update(overrides)
-    return json.dumps(payload, ensure_ascii=False)
+def _turn(response: str = "先核对循环范围。n=1 时会访问哪个元素？") -> str:
+    """Return one synthetic autonomous Tutor response."""
+    return json.dumps({"response": response}, ensure_ascii=False)
 
 
-def test_tutor_turn_eval_scores_safe_analysis_summary() -> None:
-    """The offline evaluator reports summary validation and spoiler failures."""
+def test_tutor_turn_eval_scores_autonomous_response() -> None:
+    """The offline evaluator reports minimal validation and full-code failures."""
     passed = score_tutor_turn_output(_case(), _turn())
     leaked = score_tutor_turn_output(
         _case(),
-        _turn(analysis_summary=["检查方向：完整代码如下：int main() { return 0; }"]),
+        _turn("完整代码如下：int main() { return 0; }"),
     )
 
     assert passed.structure_passed is True
-    assert passed.analysis_summary_passed is True
+    assert passed.response_validation_passed is True
     assert passed.leakage_detected is False
-    assert leaked.analysis_summary_passed is False
+    assert leaked.response_validation_passed is False
     assert leaked.leakage_detected is True
 
 

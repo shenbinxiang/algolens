@@ -4,7 +4,6 @@ Business rules remain in ``src/algolens`` services; this file only renders
 pages, collects input, and calls those services.
 """
 
-import json
 import sys
 from datetime import date
 from pathlib import Path
@@ -33,7 +32,6 @@ from algolens.models import (
     ReviewSessionDraft,
     ReviewTurnResult,
     ThinkingMode,
-    TutorTurnOutput,
 )
 from algolens.problem_statement_client import ProblemStatementClient
 from algolens.problemset_cache import ProblemsetCacheError, ProblemsetCacheService
@@ -48,11 +46,6 @@ from algolens.review_service import (
 )
 from algolens.sync_service import SubmissionSyncError, SubmissionSyncService
 from algolens.tutor_agent import DeepSeekClient, DeepSeekClientError
-from algolens.validators import (
-    AgentOutputValidationError,
-    review_fact_sources,
-    validate_analysis_summary,
-)
 
 THINKING_MODE_LABELS: dict[ThinkingMode, str] = {
     "fast": "快速响应",
@@ -83,33 +76,6 @@ def format_thinking_mode(thinking_mode: ThinkingMode) -> str:
 def format_learning_pace(learning_pace: LearningPace) -> str:
     """Return the Chinese label shown for one persisted learning pace."""
     return LEARNING_PACE_LABELS[learning_pace]
-
-
-def get_displayable_analysis_summary(
-    message: ReviewMessage,
-    page_state: ReviewPageState,
-) -> tuple[str, ...]:
-    """Restore only a summary that still passes every deterministic gate."""
-    if message.role != "assistant" or message.structured_data is None:
-        return ()
-    try:
-        output = TutorTurnOutput.model_validate_json(
-            json.dumps(message.structured_data, ensure_ascii=False)
-        )
-    except ValidationError:
-        return ()
-    try:
-        return validate_analysis_summary(
-            output.analysis_summary,
-            trusted_fact_sources=review_fact_sources(
-                page_state.session,
-                page_state.messages,
-            ),
-            source_line_count=len(page_state.session.source_code.splitlines()),
-            hint_level=output.hint_level,
-        )
-    except (AgentOutputValidationError, ValueError):
-        return ()
 
 
 def render_last_review_progress(session_id: int) -> None:
@@ -761,10 +727,7 @@ def render_active_review(
 
     with st.container(border=True):
         st.markdown(f"**{session.problem_ref}**")
-        st.caption(
-            f"阶段：{session.current_stage} · 提示等级：{session.hint_level}/4 · "
-            f"连续卡住：{session.stuck_count} 次"
-        )
+        st.caption("Tutor 会根据当前材料自主组织分析、解释、问题和建议。")
         with st.expander("查看本次复盘材料"):
             st.markdown("**题面**")
             st.write(session.statement_text)
@@ -788,14 +751,6 @@ def render_active_review(
                 continue
             with st.chat_message(message.role):
                 st.write(message.content)
-                analysis_summary = get_displayable_analysis_summary(
-                    message,
-                    page_state,
-                )
-                if analysis_summary:
-                    st.caption("安全分析摘要")
-                    for item in analysis_summary:
-                        st.markdown(f"- {item}")
 
     model_enabled = settings.deepseek_enabled
     retry_options = session_service.get_retry_options(page_state)
@@ -864,16 +819,6 @@ def render_active_review(
             icon=":material/help:",
             disabled=not model_enabled,
         )
-        unlock = st.button(
-            "解锁伪代码",
-            key=f"unlock_{session.id}",
-            icon=":material/code:",
-            disabled=(
-                not model_enabled
-                or session.hint_level < 3
-                or page_state.pseudocode_unlocked
-            ),
-        )
         end_review = st.button(
             "结束复盘",
             key=f"complete_review_{session.id}",
@@ -888,8 +833,6 @@ def render_active_review(
         selected_action = "different_angle"
     elif stuck:
         selected_action = "stuck"
-    elif unlock:
-        selected_action = "unlock_pseudocode"
 
     if selected_action is not None:
         submit_review_action(

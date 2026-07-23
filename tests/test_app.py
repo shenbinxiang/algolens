@@ -615,7 +615,7 @@ def test_review_page_creates_restores_escalates_and_completes_session(
     assert not refreshed.exception
     assert any(button.label == "我卡住了" for button in refreshed.button)
     assert any(
-        "先手动检查最小输入" in item.value
+        "先检查当前判断" in item.value
         for item in refreshed.markdown
     )
 

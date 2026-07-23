@@ -7,16 +7,14 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import get_args
 
 from algolens.models import (
     LearningPace,
     ReviewMessage,
     ReviewSession,
-    TutorStage,
 )
 
-DEFAULT_PROMPT_VERSION = "tutor-system-v3"
+DEFAULT_PROMPT_VERSION = "tutor-system-v4"
 RECENT_MESSAGE_LIMIT = 10
 UNTRUSTED_DATA_START = "<untrusted_user_data>"
 UNTRUSTED_DATA_END = "</untrusted_user_data>"
@@ -24,18 +22,8 @@ MAX_REPAIR_OUTPUT_CHARS = 8_000
 
 _DEFAULT_PROMPT_DIR = Path(__file__).resolve().parents[2] / "prompts"
 _PROMPT_VERSION_PATTERN = re.compile(r"^[a-z][a-z0-9-]*-v[1-9][0-9]*$")
-_TUTOR_STAGE_TEXT = "、".join(get_args(TutorStage))
 _RESPONSE_CONTRACT = {
-    "stage": f"stage 只能是：{_TUTOR_STAGE_TEXT}",
-    "assessment": "对用户当前思路的简短判断",
-    "analysis_summary": [
-        "一到三条摘要；每条只能以已确认：、检查方向：或提问原因：开头"
-    ],
-    "next_question": "本轮唯一的主要问题或立即动作",
-    "hint_level": "0 到 4 的整数",
-    "confidence": "0 到 1 的数字",
-    "needs_more_information": "布尔值",
-    "missing_information": ["缺少的信息；没有则为空数组"],
+    "response": "根据当前材料自主组织的 Tutor 回复",
 }
 _SUMMARY_RESPONSE_CONTRACT = {
     "summary": "本次复盘的简短总结",
@@ -133,10 +121,6 @@ def build_tutor_prompt(
             "verdict": session.verdict,
         },
         "review_state": {
-            "current_stage": session.current_stage,
-            "hint_level": session.hint_level,
-            "stuck_count": session.stuck_count,
-            "status": session.status,
             "learning_pace": session.learning_pace,
             "thinking_mode": session.thinking_mode,
         },
@@ -281,16 +265,19 @@ def _render_user_context(
 
 
 def _learning_pace_instruction(learning_pace: LearningPace) -> str:
-    """Return trusted behavior rules for the persisted learning pace."""
+    """Return the user's preferred coaching style without fixing response shape."""
     instructions = {
-        "guided": "当前采用引导学习：一次一个主要问题，只推进一个思考步骤。",
+        "guided": (
+            "用户偏好引导学习：优先启发用户思考，但请自主决定是否需要"
+            "解释、追问或给出多个相关检查点。"
+        ),
         "fast_locate": (
-            "当前采用快速定位：指出可疑位置、简短原因和一个立即动作；"
-            "仍须遵守当前提示等级。"
+            "用户偏好快速定位：优先指出最可能的问题和理由，"
+            "回答结构与详细程度由你自主决定。"
         ),
         "deep_diagnosis": (
-            "当前采用深度诊断：系统检查题意、算法、正确性、复杂度、"
-            "边界和实现，并给出一个下一步动作；仍须遵守当前提示等级。"
+            "用户偏好深度诊断：可以系统分析题意、算法、正确性、复杂度、"
+            "边界和实现，并自主组织结论与建议。"
         ),
     }
     try:

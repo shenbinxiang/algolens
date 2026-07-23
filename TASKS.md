@@ -269,10 +269,18 @@
 - 验收：不抓题解或他人源码；赛中、私有、Gym、网络和解析失败均安全拒绝并回退手动输入；测试不访问真实服务。
 - 验证：`.venv/bin/python -m pytest -q tests/test_problem_statement_client.py tests/test_problem_import_service.py tests/test_cf_client.py tests/test_review_service.py tests/test_app.py`（79 passed）；`.venv/bin/python -m pytest -q`（238 passed）；`.venv/bin/python -m compileall -q app.py src tests`。
 
+### [x] T066（P0）将普通 Tutor 回合改为自主回复
+
+- 依赖：T059、T060、T061、T062
+- 涉及：`prompts/tutor-system-v4.md`、`models.py`、`prompts.py`、`validators.py`、`review_service.py`、`app.py`、评测、文档和测试
+- 内容：普通回合仅要求单字段 `response`，取消阶段、单问题、摘要前缀、逐字引用和模型控制的提示等级；保留完整可提交代码、伪造运行结果、内部配置和原始思维链边界。
+- 验收：模型可自主给出多个相关问题、步骤、伪代码和短代码片段；旧版回复可恢复；结束复盘的结构化候选错因与用户确认闭环不变。
+- 验证：`.venv/bin/python -m pytest -q`（221 passed）；`.venv/bin/python -m compileall -q app.py src evals tests`；`.venv/bin/python evals/runner.py --help`；Streamlit `/_stcore/health` 返回 `ok`；虚拟环境未安装 Ruff，未执行 Ruff 检查。
+
 ### [ ] T065（P0）完成用户反馈迭代集成与回归
 
-- 依赖：T058、T059、T060、T061、T062、T063、T064
-- 内容：推荐跳转 → 选择本人提交 → 导入题面/源码 → 选择节奏和思考模式 → 查看进度与摘要 → 完成复盘。
+- 依赖：T058、T059、T060、T061、T062、T063、T064、T066
+- 内容：推荐跳转 → 选择本人提交 → 导入题面/源码 → 选择节奏和思考模式 → 查看进度与自主回复 → 完成复盘。
 - 验收：新增主链路和所有失败回退通过自动化测试与人工 smoke test；现有 164 个测试无回归。
 
 ## Phase 7：发布准备

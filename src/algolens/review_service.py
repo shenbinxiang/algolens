@@ -61,7 +61,6 @@ from algolens.tutor_agent import (
 )
 from algolens.validators import (
     AgentOutputValidationError,
-    review_fact_sources,
     validate_tutor_turn,
 )
 
@@ -481,9 +480,13 @@ class ReviewSessionService:
                 action,
                 stuck_count,
             )
+            next_hint_level = min(
+                4,
+                session.hint_level + hint_increase_limit,
+            )
             state = ReviewSessionState(
                 current_stage=session.current_stage,
-                hint_level=session.hint_level,
+                hint_level=next_hint_level,
                 stuck_count=stuck_count,
                 status=session.status,
             )
@@ -756,8 +759,6 @@ class ReviewService:
         report("loading_review")
         session, messages = self._load_context(session_id)
         model_tier = model_tier_for_thinking_mode(session.thinking_mode)
-        trusted_fact_sources = review_fact_sources(session, messages)
-        source_line_count = len(session.source_code.splitlines())
         report("retrieving_memory")
         if memory_summaries is None:
             try:
@@ -790,15 +791,7 @@ class ReviewService:
             model_latencies.append(first_call.latency_ms)
         report("validating_output", attempt=1)
         try:
-            output = validate_tutor_turn(
-                first_call.raw_output,
-                current_hint_level=session.hint_level,
-                hint_increase_limit=hint_increase_limit,
-                pseudocode_unlocked=pseudocode_unlocked,
-                trusted_fact_sources=trusted_fact_sources,
-                source_line_count=source_line_count,
-                learning_pace=session.learning_pace,
-            )
+            output = validate_tutor_turn(first_call.raw_output)
         except AgentOutputValidationError as first_error:
             self._save_failed_run(
                 session.id,
@@ -819,15 +812,7 @@ class ReviewService:
                 model_latencies.append(second_call.latency_ms)
             report("validating_output", attempt=2)
             try:
-                output = validate_tutor_turn(
-                    second_call.raw_output,
-                    current_hint_level=session.hint_level,
-                    hint_increase_limit=hint_increase_limit,
-                    pseudocode_unlocked=pseudocode_unlocked,
-                    trusted_fact_sources=trusted_fact_sources,
-                    source_line_count=source_line_count,
-                    learning_pace=session.learning_pace,
-                )
+                output = validate_tutor_turn(second_call.raw_output)
             except AgentOutputValidationError as second_error:
                 self._save_failed_run(
                     session.id,
@@ -957,12 +942,12 @@ class ReviewService:
         )
         message_draft = ReviewMessageDraft(
             role="assistant",
-            content=f"{output.assessment}\n\n{output.next_question}",
+            content=output.response,
             structured_data=parsed_output,
         )
         state = ReviewSessionState(
-            current_stage=output.stage,
-            hint_level=output.hint_level,
+            current_stage=session.current_stage,
+            hint_level=session.hint_level,
             stuck_count=session.stuck_count,
             status=session.status,
         )

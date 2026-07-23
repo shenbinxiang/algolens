@@ -40,22 +40,13 @@ from algolens.tutor_agent import DeepSeekTimeoutError
 NOW = datetime(2026, 7, 22, 4, tzinfo=timezone.utc)
 
 
-def _turn(**overrides: object) -> str:
-    """Return one valid synthetic guided-turn JSON string."""
-    payload: dict[str, object] = {
-        "stage": "寻找性质",
-        "assessment": "你已经理解输入含义，可以继续检查单调性。",
-        "analysis_summary": [
-            "已确认：用户原话“我觉得答案可能单调”",
-            "检查方向：验证这个判断是否始终成立",
-        ],
-        "next_question": "如果答案 x 可行，x+1 是否也一定可行？",
-        "hint_level": 0,
-        "confidence": 0.81,
-        "needs_more_information": False,
-        "missing_information": [],
-    }
-    payload.update(overrides)
+def _turn(
+    response: str = "你已经理解输入含义。接下来想先检查边界，还是复杂度？",
+    **metadata: object,
+) -> str:
+    """Return one valid synthetic autonomous Tutor response."""
+    payload: dict[str, object] = {"response": response}
+    payload.update(metadata)
     return json.dumps(payload, ensure_ascii=False)
 
 
@@ -149,10 +140,9 @@ def test_valid_first_call_is_saved_atomically(tmp_path: Path) -> None:
     result = service.run_turn(session_id)
 
     assert result.repaired is False
-    assert result.output.next_question.endswith("？")
+    assert result.output.response.endswith("？")
     assert result.assistant_message.role == "assistant"
-    assert "继续检查单调性" in result.assistant_message.content
-    assert result.output.analysis_summary[0].startswith("已确认：")
+    assert "先检查边界" in result.assistant_message.content
     assert len(client.prompts) == 1
     assert client.model_tiers == ["fast"]
     assert "我觉得答案可能单调" in client.prompts[0].user_context
@@ -163,7 +153,7 @@ def test_valid_first_call_is_saved_atomically(tmp_path: Path) -> None:
         runs = AgentRunRepository(connection).list_for_session(session_id)
 
     assert session is not None
-    assert session.current_stage == "寻找性质"
+    assert session.current_stage == "理解题意"
     assert [message.role for message in messages] == ["user", "assistant"]
     assert messages[-1].structured_data == result.output.model_dump(mode="json")
     assert len(runs) == 1
@@ -187,7 +177,7 @@ def test_deep_diagnosis_pace_does_not_force_deep_thinking(tmp_path: Path) -> Non
     ReviewService(database_path, client, now=lambda: NOW).run_turn(session_id)
 
     assert client.model_tiers == ["fast"]
-    assert "系统检查题意、算法、正确性、复杂度、边界和实现" in (
+    assert "系统分析题意、算法、正确性、复杂度、边界和实现" in (
         client.prompts[0].user_context
     )
     with connect_database(database_path) as connection:
@@ -324,21 +314,15 @@ def test_saved_user_action_exposes_retry_options_until_assistant_replies(
     ) is None
 
 
-def test_invalid_analysis_summary_is_repaired_before_any_message_is_saved(
+def test_full_submission_is_repaired_before_any_message_is_saved(
     tmp_path: Path,
 ) -> None:
-    """An unsupported confirmed fact takes the existing single repair path."""
+    """The remaining full-code boundary takes the single repair path."""
     database_path = tmp_path / "algolens.db"
     session_id = _seed_session(database_path)
     client = FakeTutorClient(
         [
-            _call(
-                _turn(
-                    analysis_summary=[
-                        "已确认：用户原话“用户从未提供过这句话”"
-                    ]
-                )
-            ),
+            _call(_turn("完整代码如下：int main() { return 0; }")),
             _call(_turn()),
         ]
     )
@@ -348,7 +332,7 @@ def test_invalid_analysis_summary_is_repaired_before_any_message_is_saved(
     )
 
     assert result.repaired is True
-    assert "没有对应来源" in client.prompts[1].user_context
+    assert "完整可提交代码" in client.prompts[1].user_context
     with connect_database(database_path) as connection:
         messages = ReviewMessageRepository(connection).list_for_session(session_id)
         runs = AgentRunRepository(connection).list_for_session(session_id)
@@ -434,7 +418,7 @@ def test_invalid_first_call_is_repaired_once_and_both_runs_are_traced(
     client = FakeTutorClient(
         [
             _call(invalid_output),
-            _call(_turn(hint_level=1)),
+            _call(_turn()),
         ]
     )
     service = ReviewService(database_path, client, now=lambda: NOW)
@@ -443,7 +427,7 @@ def test_invalid_first_call_is_repaired_once_and_both_runs_are_traced(
     result = service.run_turn(session_id, progress=progress_events.append)
 
     assert result.repaired is True
-    assert result.output.hint_level == 1
+    assert "接下来" in result.output.response
     assert len(client.prompts) == 2
     repair_context = client.prompts[1].user_context
     assert "previous_invalid_output" in repair_context
@@ -475,45 +459,42 @@ def test_invalid_first_call_is_repaired_once_and_both_runs_are_traced(
     assert progress_events[-1].model_latency_ms == 240
 
 
-def test_page_action_can_forbid_a_hint_level_increase(tmp_path: Path) -> None:
-    """A normal answer cannot silently receive the stronger next hint level."""
+def test_provider_metadata_does_not_control_local_hint_state(tmp_path: Path) -> None:
+    """Optional provider metadata is ignored instead of constraining the reply."""
     database_path = tmp_path / "algolens.db"
     session_id = _seed_session(database_path)
     client = FakeTutorClient(
         [
             _call(_turn(hint_level=1)),
-            _call(_turn(hint_level=0)),
         ]
     )
     service = ReviewService(database_path, client, now=lambda: NOW)
 
     result = service.run_turn(session_id, hint_increase_limit=0)
 
-    assert result.repaired is True
-    assert result.output.hint_level == 0
-    assert len(client.prompts) == 2
+    assert result.repaired is False
+    assert result.session.hint_level == 0
+    assert len(client.prompts) == 1
 
 
-def test_invalid_stage_repair_receives_the_allowed_stage_values(
+def test_multiple_questions_do_not_trigger_repair(
     tmp_path: Path,
 ) -> None:
-    """A stage-only schema failure gives the repair call an actionable reason."""
+    """The model may autonomously ask more than one related question."""
     database_path = tmp_path / "algolens.db"
     session_id = _seed_session(database_path)
     client = FakeTutorClient(
         [
-            _call(_turn(stage="代码分析")),
-            _call(_turn(stage="检查实现")),
+            _call(_turn("最小输入会怎样？最大输入会怎样？")),
         ]
     )
     service = ReviewService(database_path, client, now=lambda: NOW)
 
     result = service.run_turn(session_id)
 
-    assert result.repaired is True
-    assert result.output.stage == "检查实现"
-    assert "stage 必须是" in client.prompts[1].user_context
-    assert "理解题意、数据范围" in client.prompts[1].user_context
+    assert result.repaired is False
+    assert result.output.response.count("？") == 2
+    assert len(client.prompts) == 1
 
 
 def test_second_invalid_call_fails_safely_without_assistant_message(

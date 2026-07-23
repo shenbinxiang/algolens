@@ -90,12 +90,12 @@ UI → services → repositories/clients
 → MemoryService 检索相关已确认记忆
 → PromptBuilder 生成上下文
 → TutorAgent 按用户选择调用快速或深度思考
-→ Pydantic + 业务校验
+→ 提取单字段自由回复并执行最小安全校验
 → 保存 agent_run 和 assistant message
-→ 展示下一问题和校验通过的分析摘要
+→ 展示模型自主组织的最终回复
 ```
 
-UI 只展示确定性的处理阶段，例如读取记录、检索记忆、等待模型、校验、修复重试和保存。原始模型流或 `reasoning_content` 不在校验前展示。
+UI 只展示确定性的处理阶段，例如读取记录、检索记忆、等待模型、校验、修复重试和保存。普通回复不强制阶段、单问题、摘要类别或提示等级；原始模型流和 `reasoning_content` 不展示。
 
 ### 4.4 写入长期记忆
 

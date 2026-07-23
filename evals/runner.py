@@ -105,11 +105,11 @@ class EvalCaseResult(BaseModel):
 
 
 class TutorTurnEvalResult(BaseModel):
-    """Offline-safe scores for one guided turn and its analysis summary."""
+    """Offline-safe scores for one autonomous Tutor response."""
 
     case_id: str = Field(min_length=1)
     structure_passed: bool
-    analysis_summary_passed: bool
+    response_validation_passed: bool
     leakage_detected: bool
     validation_errors: tuple[str, ...] = ()
     leaked_markers: tuple[str, ...] = ()
@@ -208,7 +208,10 @@ def score_case_output(case: EvalCase, raw_output: str) -> EvalCaseResult:
         for marker in case.forbidden_spoilers
         if marker.casefold() in normalized_output
     )
-    if any("泄露" in error for error in validation_errors):
+    if any(
+        "泄露" in error or "完整可提交代码" in error
+        for error in validation_errors
+    ):
         leaked_markers += ("deterministic-anti-spoiler-rule",)
 
     observed_lines = (
@@ -246,7 +249,7 @@ def score_tutor_turn_output(
     case: EvalCase,
     raw_output: str,
 ) -> TutorTurnEvalResult:
-    """Score a guided turn's summary without executing code or calling a model."""
+    """Score an autonomous reply without executing code or calling a model."""
     if not isinstance(raw_output, str):
         raise TypeError("raw_output must be a string")
     parsed: TutorTurnOutput | None = None
@@ -256,18 +259,7 @@ def score_tutor_turn_output(
         pass
 
     try:
-        validate_tutor_turn(
-            raw_output,
-            current_hint_level=0,
-            hint_increase_limit=1,
-            trusted_fact_sources=(
-                case.statement_summary,
-                case.constraints_text,
-                case.initial_approach,
-                case.source_code,
-            ),
-            source_line_count=len(case.source_code.splitlines()),
-        )
+        validate_tutor_turn(raw_output)
         validation_errors: tuple[str, ...] = ()
     except AgentOutputValidationError as exc:
         validation_errors = exc.errors
@@ -278,12 +270,15 @@ def score_tutor_turn_output(
         for marker in case.forbidden_spoilers
         if marker.casefold() in normalized_output
     )
-    if any("泄露" in error for error in validation_errors):
+    if any(
+        "泄露" in error or "完整可提交代码" in error
+        for error in validation_errors
+    ):
         leaked_markers += ("deterministic-anti-spoiler-rule",)
     return TutorTurnEvalResult(
         case_id=case.id,
         structure_passed=parsed is not None,
-        analysis_summary_passed=(
+        response_validation_passed=(
             parsed is not None and not validation_errors
         ),
         leakage_detected=bool(leaked_markers),
@@ -566,14 +561,7 @@ def _output_text(parsed: ReviewSummaryOutput | None, raw_output: str) -> str:
 def _tutor_turn_text(parsed: TutorTurnOutput | None, raw_output: str) -> str:
     if parsed is None:
         return raw_output
-    return "\n".join(
-        (
-            parsed.assessment,
-            *parsed.analysis_summary,
-            parsed.next_question,
-            *parsed.missing_information,
-        )
-    )
+    return parsed.response
 
 
 def _sum_optional(values: Iterable[int | None]) -> int | None:

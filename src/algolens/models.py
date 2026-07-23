@@ -8,7 +8,7 @@ import base64
 import binascii
 from collections.abc import Mapping
 from datetime import date, datetime
-from typing import Annotated, Literal, TypeAlias
+from typing import Literal, TypeAlias
 from urllib.parse import quote
 
 from pydantic import (
@@ -424,22 +424,6 @@ ReviewErrorType: TypeAlias = Literal[
     "信息不足",
 ]
 AgentValidationStatus: TypeAlias = Literal["passed", "failed", "retried"]
-TutorStage: TypeAlias = Literal[
-    "理解题意",
-    "数据范围",
-    "手算样例",
-    "寻找性质",
-    "选择算法",
-    "证明正确性",
-    "分析复杂度",
-    "检查实现",
-]
-AnalysisSummaryText: TypeAlias = Annotated[
-    str,
-    Field(min_length=1, max_length=200),
-]
-
-
 class ReviewSessionDraft(BaseModel):
     """Validated user input required to begin one guided review."""
 
@@ -517,23 +501,32 @@ class ReviewErrorEvidence(BaseModel):
 
 
 class TutorTurnOutput(BaseModel):
-    """Strict structured output for one guided Tutor conversation turn."""
+    """Minimal transport envelope for one autonomous Tutor reply."""
 
     model_config = ConfigDict(
-        extra="forbid", strict=True, str_strip_whitespace=True
+        extra="ignore", strict=True, str_strip_whitespace=True
     )
 
-    stage: TutorStage
-    assessment: str = Field(min_length=1)
-    analysis_summary: tuple[AnalysisSummaryText, ...] = Field(
-        min_length=1,
-        max_length=3,
-    )
-    next_question: str = Field(min_length=1)
-    hint_level: int = Field(ge=0, le=4)
-    confidence: float = Field(ge=0.0, le=1.0)
-    needs_more_information: bool
-    missing_information: tuple[str, ...]
+    response: str = Field(min_length=1, max_length=20_000)
+
+    @model_validator(mode="before")
+    @classmethod
+    def accept_legacy_tutor_envelope(cls, value: object) -> object:
+        """Convert saved v1-v3 replies without imposing their old framework."""
+        if not isinstance(value, Mapping) or "response" in value:
+            return value
+        assessment = value.get("assessment")
+        next_question = value.get("next_question")
+        parts = tuple(
+            part.strip()
+            for part in (assessment, next_question)
+            if isinstance(part, str) and part.strip()
+        )
+        if not parts:
+            return value
+        normalized = dict(value)
+        normalized["response"] = "\n\n".join(parts)
+        return normalized
 
 
 class ReviewSummaryOutput(BaseModel):
