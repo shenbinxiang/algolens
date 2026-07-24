@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the AlgoLens SQLite backup every day
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=15m
+Persistent=true
+Unit=algolens-backup.service
+
+[Install]
+WantedBy=timers.target

@@ -18,7 +18,7 @@ from algolens.cf_client import CodeforcesClient, CodeforcesClientError
 from algolens.config import Settings, load_settings
 from algolens.database import DatabaseError, initialize_database
 from algolens.sync_service import SubmissionSyncError, SubmissionSyncService
-from ui_common import SETTINGS_SESSION_KEY
+from ui_common import SETTINGS_SESSION_KEY, render_actionable_error
 
 
 def render_sidebar_sync(settings: Settings) -> None:
@@ -48,7 +48,10 @@ def render_sidebar_sync(settings: Settings) -> None:
         ):
             return
 
-        with st.spinner("正在从 Codeforces 获取并保存提交记录……"):
+        with st.spinner(
+            "正在从 Codeforces 获取并保存提交记录……",
+            show_time=True,
+        ):
             try:
                 api_key = (
                     settings.codeforces_api_key.get_secret_value()
@@ -69,7 +72,14 @@ def render_sidebar_sync(settings: Settings) -> None:
                         settings.database_path, client
                     ).sync_handle(handle)
             except (CodeforcesClientError, SubmissionSyncError) as exc:
-                st.error(str(exc))
+                render_actionable_error(
+                    str(exc),
+                    next_step=(
+                        "按提示检查 Handle、网络或本地配置，"
+                        "然后再次点击“同步最近提交”。"
+                    ),
+                    title="同步未完成",
+                )
                 return
 
         if result.fetched_submissions == 0:
@@ -105,16 +115,25 @@ def main() -> None:
     try:
         settings = load_settings()
     except ValidationError:
-        st.error(
-            "配置无效，请检查 .env 中的 URL、模型名、数据库路径、"
-            "CF 凭据是否成对填写以及 APP_ENV。"
+        render_actionable_error(
+            "配置无效：URL、模型名、数据库路径、"
+            "CF 凭据组合或 APP_ENV 不符合要求。",
+            next_step="修改本地 .env 后刷新页面。",
+            title="应用无法启动",
         )
         st.stop()
 
     try:
         initialize_database(settings.database_path)
     except DatabaseError:
-        st.error("无法初始化本地数据库，请检查 DATABASE_PATH 及其目录的写入权限。")
+        render_actionable_error(
+            "无法初始化本地数据库。",
+            next_step=(
+                "检查 DATABASE_PATH 指向的目录是否存在且可写，"
+                "然后刷新页面。"
+            ),
+            title="应用无法启动",
+        )
         st.stop()
 
     st.session_state[SETTINGS_SESSION_KEY] = settings

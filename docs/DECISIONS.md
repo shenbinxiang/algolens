@@ -112,3 +112,44 @@
 - 日期：2026-07-23
 - 原因：四个 `st.tabs` 每次 rerun 全部计算且刷新后无法停留在复盘页；复盘页操作区拥挤，题面代码与对话无法同屏对照。
 - 影响：`app.py` 只保留入口、导航和侧边栏同步；四个页面移入 `app_pages/`，跨页 UI 辅助集中在 `ui_common.py`；复盘页改为材料与对话分栏，学习节奏/思考模式收进“复盘设置”popover，结束操作收进独立 popover；主题由 `.streamlit/config.toml` 定义（亮色/暗色）。业务模块边界和业务行为不变。
+
+## D017：服务器部署保持单用户和私有访问
+
+- 状态：已确认
+- 日期：2026-07-24
+- 原因：项目所有者要求部署到个人服务器，但当前 MVP 没有登录、多用户隔离或共享 SQLite 的并发设计。
+- 影响：生产环境使用 systemd 托管单个 Streamlit 进程和独立 SQLite 持久化目录；`8501` 只绑定服务器回环地址，默认通过 SSH 隧道访问；不得运行多个副本共享数据库，也不得把无认证应用直接暴露到公网。Docker Compose 保留为其他网络环境的备用方案；域名 HTTPS 和独立访问认证后续单独实施。
+
+## D018：公网入口使用 HTTPS 和代理层共享认证
+
+- 状态：已确认
+- 日期：2026-07-24
+- 原因：项目所有者需要无需 SSH 隧道的公网直达方式，但应用仍是单用户架构，数据库、本人源码和模型凭据不能在无认证状态下暴露。
+- 影响：Streamlit 继续只监听 `127.0.0.1:8501`；Nginx 在 80/443 提供 HTTP 到 HTTPS 跳转、Basic Auth、WebSocket 反向代理和浏览器可信的 Let’s Encrypt IP 证书。IP 证书约 6 天有效，必须保留 Certbot 自动续期和 Nginx reload hook。该共享认证不构成多用户能力，SSH 隧道仍作为应急入口。
+
+## D019：V0.3 升级为规范 CF Handle 身份的多用户服务
+
+- 状态：已确认规划，尚未实现
+- 日期：2026-07-24
+- 原因：项目所有者希望其他用户自行注册、配置自己的 DeepSeek 和 CF API 凭据，并只使用自己的训练数据；共享 Basic Auth 无法提供身份和数据隔离。
+- 影响：
+  - 注册用户名必须是 Codeforces `user.info` 返回的规范 Handle，唯一性比较忽略大小写。
+  - 公开 Handle 存在不能证明归属；第一阶段必须通过 CF Key/Secret 签名请求和同一 Handle 的 `user.status(includeSources=true)` 本人源码能力验证。无可验证提交的账号暂不支持注册。
+  - 采用单进程 `st.App` ASGI 入口，在 HTTP 与 Streamlit WebSocket 进入页面前统一校验安全会话；`st.session_state` 不作为登录事实源。
+  - 网站密码使用 Argon2id；用户 CF/DeepSeek 凭据使用服务器主密钥 AEAD 加密；所有私有 repository 在 SQL 层按当前用户隔离。
+  - 小规模阶段继续使用 SQLite WAL；不批准多副本共享 SQLite、组织权限或商业化能力。
+  - 当前 Nginx Basic Auth 保留到 T082 的多用户安全验收、历史数据迁移和回滚演练全部完成。
+- 详细方案：`docs/MULTI_USER_PLAN.md`。
+
+## D020：应用使用语义化版本和 GitHub 标签发布
+
+- 状态：已确认
+- 日期：2026-07-24
+- 原因：服务器部署、多步数据库迁移和 V0.3 多用户改造需要精确追溯代码、数据与回滚目标，不能继续只用任务编号描述生产版本。
+- 影响：
+  - 根目录 `VERSION` 是应用版本唯一事实源，`CHANGELOG.md` 记录用户可见、安全、数据与部署变化。
+  - 应用版本使用 SemVer；数据库 schema、Prompt 和凭据密钥版本保持独立。
+  - `main` 通过 PR 和 GitHub CI 更新；正式发布 tag 使用 `vX.Y.Z` 且必须等于 `VERSION`。
+  - tag 推送后由 GitHub Actions 重新运行版本检查、编译和全量测试，再创建 GitHub Release。
+  - 服务器发布记录版本、commit SHA、schema、备份和验收；不兼容迁移必须能恢复对应旧代码与迁移前数据库。
+- 详细规则：`docs/VERSIONING.md`。

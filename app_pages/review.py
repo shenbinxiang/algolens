@@ -33,7 +33,12 @@ from algolens.review_service import (
     ReviewSessionService,
 )
 from algolens.tutor_agent import DeepSeekClient, DeepSeekClientError
-from ui_common import get_dashboard_service, get_settings
+from ui_common import (
+    get_dashboard_service,
+    get_settings,
+    render_actionable_error,
+    render_empty_state,
+)
 
 THINKING_MODE_LABELS: dict[ThinkingMode, str] = {
     "fast": "快速响应",
@@ -218,7 +223,11 @@ def submit_review_action(
             content=content,
         )
     except ReviewServiceError as exc:
-        st.error(str(exc))
+        render_actionable_error(
+            str(exc),
+            next_step="刷新复盘记录后重新提交本次操作。",
+            title="操作未保存",
+        )
         return
 
     try:
@@ -229,7 +238,11 @@ def submit_review_action(
             pseudocode_unlocked=action_result.pseudocode_unlocked,
         )
     except (ReviewServiceError, DeepSeekClientError) as exc:
-        st.error(f"{exc} 你的操作已保存在本机，可以稍后重试。")
+        render_actionable_error(
+            f"{exc} 你的操作已保存在本机。",
+            next_step="保留当前页面，稍后使用“重试本轮”或补充说明。",
+            title="Tutor 暂未回复",
+        )
         return
     st.rerun()
 
@@ -242,7 +255,11 @@ def end_review_without_candidate(
     try:
         session_service.complete_session(session_id)
     except ReviewServiceError as exc:
-        st.error(str(exc))
+        render_actionable_error(
+            str(exc),
+            next_step="刷新页面确认会话状态后再次结束。",
+            title="复盘未结束",
+        )
         return
     st.session_state["review_notice"] = (
         "复盘记录已保存并结束；本次未生成候选错因。"
@@ -276,7 +293,11 @@ def render_review_start_form(
         )
         source_submissions = session_service.list_source_submissions(profile_id)
     except ReviewServiceError as exc:
-        st.error(str(exc))
+        render_actionable_error(
+            str(exc),
+            next_step="检查本地数据库后刷新页面；也可以继续手动填写材料。",
+            title="复盘材料读取失败",
+        )
         return
 
     source_by_id = {
@@ -354,7 +375,10 @@ def render_review_start_form(
 
     if import_clicked:
         st.session_state.pop(preview_state_key, None)
-        with st.spinner("正在确认比赛状态并清洗公开题面……"):
+        with st.spinner(
+            "正在确认比赛状态并清洗公开题面……",
+            show_time=True,
+        ):
             try:
                 with CodeforcesClient(
                     str(settings.codeforces_api_base_url)
@@ -375,7 +399,11 @@ def render_review_start_form(
                         "导入链接与当前选择的本人提交不是同一道题，请检查链接。"
                     )
             except ReviewProblemImportError as exc:
-                st.error(f"{exc} 手动输入仍可继续使用。")
+                render_actionable_error(
+                    f"{exc} 手动输入仍可继续使用。",
+                    next_step="检查链接后重试，或直接在下方手动填写复盘材料。",
+                    title="题面导入失败",
+                )
             else:
                 st.session_state[preview_state_key] = imported.model_dump(
                     mode="json"
@@ -528,10 +556,18 @@ def render_review_start_form(
     if not submitted:
         return
     if not outside_live_contest:
-        st.error("请确认比赛已经结束，再开始 AI 复盘。")
+        render_actionable_error(
+            "尚未确认比赛已经结束。",
+            next_step="确认这不是赛中题后勾选对应选项；赛中请勿使用 AI 辅助。",
+            title="无法开始复盘",
+        )
         return
     if not import_confirmed:
-        st.error("请先核对并确认导入内容；也可以直接修改文本框。")
+        render_actionable_error(
+            "请先核对并确认导入内容。",
+            next_step="检查题面、范围和样例后勾选确认，或直接修改文本框。",
+            title="无法开始复盘",
+        )
         return
     required_inputs = {
         "题目编号或链接": problem_ref,
@@ -542,7 +578,11 @@ def render_review_start_form(
     }
     missing = [label for label, value in required_inputs.items() if not value.strip()]
     if missing:
-        st.error(f"请完整填写：{'、'.join(missing)}。")
+        render_actionable_error(
+            f"缺少必填材料：{'、'.join(missing)}。",
+            next_step="补全上述文本框后再次点击“开始复盘”。",
+            title="无法开始复盘",
+        )
         return
     try:
         draft = ReviewSessionDraft(
@@ -558,7 +598,11 @@ def render_review_start_form(
         )
         page_state = session_service.create_session(profile_id, draft)
     except (ValidationError, ReviewServiceError):
-        st.error("复盘输入无效，请检查各字段长度后重试。")
+        render_actionable_error(
+            "复盘输入未通过长度或格式校验。",
+            next_step="缩短过长内容、补全必填字段后重试。",
+            title="无法创建复盘",
+        )
         return
 
     try:
@@ -569,7 +613,11 @@ def render_review_start_form(
             pseudocode_unlocked=False,
         )
     except (ReviewServiceError, DeepSeekClientError) as exc:
-        st.error(f"{exc} 你填写的内容已保存在本机，可稍后继续。")
+        render_actionable_error(
+            f"{exc} 你填写的内容已保存在本机。",
+            next_step="保留当前页面，稍后重新开始引导或继续输入。",
+            title="Tutor 暂未回复",
+        )
         return
     st.rerun()
 
@@ -635,7 +683,11 @@ def render_review_settings(
                 selected_learning_pace,
             )
         except (ReviewServiceError, ValueError) as exc:
-            st.error(str(exc))
+            render_actionable_error(
+                str(exc),
+                next_step="刷新页面恢复已保存的学习节奏后重试。",
+                title="设置未保存",
+            )
             return
         st.rerun()
     if selected_thinking_mode != session.thinking_mode:
@@ -645,7 +697,11 @@ def render_review_settings(
                 selected_thinking_mode,
             )
         except (ReviewServiceError, ValueError) as exc:
-            st.error(str(exc))
+            render_actionable_error(
+                str(exc),
+                next_step="刷新页面恢复已保存的思考模式后重试。",
+                title="设置未保存",
+            )
             return
         st.rerun()
 
@@ -700,8 +756,10 @@ def render_active_review(
 
         with st.container(height=chat_height, border=True):
             if not page_state.messages:
-                st.info(
-                    "会话已保存，但还没有 Tutor 消息。可以重新开始引导。"
+                render_empty_state(
+                    "会话已保存，但还没有 Tutor 消息。",
+                    next_step="点击下方“重新开始引导”，或直接结束并保留记录。",
+                    title="对话尚未开始",
                 )
             for message in page_state.messages:
                 if message.role == "system_event":
@@ -815,7 +873,11 @@ def render_active_review(
                     pseudocode_unlocked=retry_options.pseudocode_unlocked,
                 )
             except (ReviewServiceError, DeepSeekClientError) as exc:
-                st.error(f"{exc} 已保存的操作仍可继续重试。")
+                render_actionable_error(
+                    f"{exc} 已保存的操作不会丢失。",
+                    next_step="稍后再次点击“重试本轮”，或补充说明后提交。",
+                    title="Tutor 暂未回复",
+                )
                 return
             st.rerun()
         if answer:
@@ -853,18 +915,32 @@ def render_active_review(
                 pseudocode_unlocked=page_state.pseudocode_unlocked,
             )
         except (ReviewServiceError, DeepSeekClientError) as exc:
-            st.error(str(exc))
+            render_actionable_error(
+                str(exc),
+                next_step="保留当前会话，稍后再次点击“重新开始引导”。",
+                title="Tutor 暂未回复",
+            )
             return
         st.rerun()
     if direct_end:
         end_review_without_candidate(session_service, session.id)
         return
     if end_review:
-        with st.spinner("正在生成候选错因并结束复盘……"):
+        with st.spinner(
+            "正在生成候选错因并结束复盘……",
+            show_time=True,
+        ):
             try:
                 complete_review_with_candidate(settings, session.id)
             except (MemoryServiceError, DeepSeekClientError) as exc:
-                st.error(str(exc))
+                render_actionable_error(
+                    str(exc),
+                    next_step=(
+                        "补充题面或思路后重试；"
+                        "也可以选择“直接结束”并保留会话。"
+                    ),
+                    title="候选错因未生成",
+                )
                 return
         st.session_state["review_notice"] = (
             "复盘已结束，请确认候选错因后再进入长期画像。"
@@ -920,7 +996,11 @@ def render_candidate_feedback(
                 memory_service.reject_candidate(candidate.id)
                 notice = "已否定诊断，它会保留用于评测，但不会进入长期画像。"
         except MemoryServiceError as exc:
-            st.error(str(exc))
+            render_actionable_error(
+                str(exc),
+                next_step="刷新页面确认候选错因状态后重试。",
+                title="反馈未保存",
+            )
             return
         st.session_state["review_notice"] = notice
         st.rerun()
@@ -950,7 +1030,11 @@ def render_candidate_feedback(
                     summary=edited_summary.strip(),
                 )
             except MemoryServiceError as exc:
-                st.error(str(exc))
+                render_actionable_error(
+                    str(exc),
+                    next_step="检查修改内容后重试，或刷新页面恢复候选诊断。",
+                    title="修改未保存",
+                )
                 return
             st.session_state["review_notice"] = (
                 "已按你的修改保存错因，它现在可以进入长期画像。"
@@ -967,21 +1051,31 @@ if not settings.deepseek_enabled:
     st.warning(
         "未配置 DeepSeek API Key：已有复盘仍可查看，"
         "继续对话或生成结束诊断前请在本地配置 "
-        "DEEPSEEK_API_KEY。"
+        "DEEPSEEK_API_KEY。",
+        title="Tutor 当前不可用",
+        icon=":material/key:",
     )
 
 notice = st.session_state.pop("review_notice", None)
 if notice:
-    st.success(notice)
+    st.success(notice, icon=":material/check_circle:")
 
 try:
     snapshot = get_dashboard_service().load_snapshot(date.today())
 except DashboardServiceError as exc:
-    st.error(str(exc))
+    render_actionable_error(
+        str(exc),
+        next_step="按提示检查本地数据库后刷新页面；必要时重新同步 Handle。",
+        title="复盘入口读取失败",
+    )
     st.stop()
 
 if snapshot is None:
-    st.info("请先在侧边栏同步 Codeforces Handle，再开始题目复盘。")
+    render_empty_state(
+        "还没有可用于创建复盘的 Codeforces 训练档案。",
+        next_step="在侧边栏输入 Handle，并点击“同步最近提交”。",
+        title="尚未同步 Handle",
+    )
     st.stop()
 
 session_service = ReviewSessionService(settings.database_path)
@@ -989,14 +1083,22 @@ memory_service = MemoryService(settings.database_path)
 try:
     page_state = session_service.load_latest_active(snapshot.profile.id)
 except (ReviewServiceError, MemoryServiceError) as exc:
-    st.error(str(exc))
+    render_actionable_error(
+        str(exc),
+        next_step="刷新页面重新读取已保存的复盘；本地记录不会被自动删除。",
+        title="复盘记录读取失败",
+    )
     st.stop()
 
 if page_state is None:
     try:
         candidate = memory_service.load_latest_candidate(snapshot.profile.id)
     except MemoryServiceError as exc:
-        st.error(str(exc))
+        render_actionable_error(
+            str(exc),
+            next_step="刷新页面重新读取待确认错因。",
+            title="候选错因读取失败",
+        )
         st.stop()
     if candidate is not None:
         render_candidate_feedback(memory_service, candidate)

@@ -1,0 +1,35 @@
+name: algolens
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: algolens:local
+    restart: unless-stopped
+    init: true
+    env_file:
+      - deploy/.env.production
+    environment:
+      APP_ENV: production
+      DATABASE_PATH: /data/algolens.db
+    ports:
+      - "127.0.0.1:8501:8501"
+    volumes:
+      - ./deploy/runtime/data:/data
+      - ./deploy/runtime/backups:/backups
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - --fail
+        - --silent
+        - http://127.0.0.1:8501/_stcore/health
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3

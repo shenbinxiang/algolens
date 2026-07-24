@@ -1,0 +1,8 @@
+# Production direct dependencies verified on 2026-07-24.
+# Regenerate and test this file before upgrading any package.
+streamlit==1.59.2
+plotly==6.9.0
+httpx==0.28.1
+pydantic==2.13.4
+python-dotenv==1.2.2
+openai==2.46.0

@@ -1,5 +1,8 @@
 .DS_Store
 .env
+.env.*
+!.env.example
+.envrc
 .venv/
 venv/
 __pycache__/
@@ -10,8 +13,15 @@ htmlcov/
 .streamlit/secrets.toml
 .agents/skills/developing-with-streamlit
 .claude/skills/developing-with-streamlit
-data/*.db
-data/*.sqlite
-data/*.sqlite3
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.pem
+*.key
 data/exports/
 evals/results/
+deploy/.env.production
+deploy/runtime/
