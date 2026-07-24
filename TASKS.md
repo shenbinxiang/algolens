@@ -346,6 +346,32 @@
 - 内容：确认是否采用 MIT 或其他许可证，添加正式 `LICENSE`。
 - 验收：公开发布前完成。
 
+## Phase 8：界面重设计
+
+### [x] T069（P1）重构为多页导航并重排复盘页
+
+- 依赖：T065
+- 涉及：`app.py`、`ui_common.py`、`app_pages/`（新增四个页面）、`.streamlit/config.toml`（新增）、`tests/test_app.py`、`tests/test_config.py`、`AGENTS.md`、`README.md`、`docs/ARCHITECTURE.md`、`docs/DECISIONS.md`
+- 内容：四个 tab 改为 `st.navigation` 多页（独立 URL、只计算当前页）；同步移入侧边栏并显示认证状态徽章；复盘页改为材料/对话分栏，节奏与思考模式收进"复盘设置"popover，结束操作收进独立 popover，开始表单分三步分组；看板增加薄弱标签与按难度图表，画像增加频次图表，训练任务与状态改为中文徽章；新增亮/暗色主题。
+- 验收：业务行为不变（widget 标签、校验、确认闭环保持）；测试按页切换；页面 smoke 通过。
+- 验证：`.venv/bin/python -m compileall -q app.py ui_common.py app_pages src tests`；`.venv/bin/python -m pytest -q tests/test_app.py`（18 passed）；`.venv/bin/python -m pytest -q`（228 passed）；Streamlit `/_stcore/health` 返回 200。
+
+### [x] T070（P1）复盘对话区全宽化与材料栏收起
+
+- 依赖：T069
+- 涉及：`app_pages/review.py`、`tests/test_app.py`、`README.md`、`TASKS.md`
+- 内容：材料/对话比例从 2:3 调为 1:2；对话区上方新增工具栏，可一键收起材料栏，收起后对话区全宽显示（类 Codex 全屏聊天）并保留题目与偏好小字提示；可见状态按会话保存在 session_state，默认展开；聊天容器加高（展开 640px，收起 700px），材料栏对齐为 700px。
+- 验收：收起/展开在正常对话、待重试、无消息状态下均可用；消息与操作不丢失；新增 AppTest 用例覆盖。
+- 验证：`.venv/bin/python -m compileall -q app.py ui_common.py app_pages src tests`；`.venv/bin/python -m pytest -q tests/test_app.py`（19 passed）；`.venv/bin/python -m pytest -q`（229 passed）。
+
+### [x] T071（P1）复盘对话改为左右气泡布局
+
+- 依赖：T070
+- 涉及：`app_pages/review.py`、`tests/test_app.py`、`README.md`、`TASKS.md`
+- 内容：Tutor 消息保持左侧全宽（含头像），用户消息改为右对齐、随内容宽窄的气泡（`st.chat_message(width="content")` + 右对齐容器），形成 ChatGPT 式对话观感；全部使用原生组件，不注入 CSS。
+- 验收：用户与 Tutor 消息均正常渲染；既有 20 个页面测试无回归。
+- 验证：`.venv/bin/python -m compileall -q app.py ui_common.py app_pages src tests`；`.venv/bin/python -m pytest -q tests/test_app.py`（20 passed）；`.venv/bin/python -m pytest -q`（230 passed）。气泡右对齐为视觉效果，AppTest 无法断言，需人工浏览确认。
+
 ## 当前建议下一任务
 
 T051：执行 secrets、隐私和危险能力检查。T065 完成后它是依赖已满足、优先级最高的发布准备任务。

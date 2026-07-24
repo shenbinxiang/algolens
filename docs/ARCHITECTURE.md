@@ -11,7 +11,7 @@
 ## 2. 组件图
 
 ```text
-Streamlit UI (app.py)
+Streamlit UI（app.py 入口 + app_pages/ 页面 + ui_common.py）
         |
         +-- CodeforcesClient -------- Codeforces API（匿名/本人认证）
         |
@@ -129,6 +129,7 @@ MVP 单用户，不引入队列、Redis 或 Celery。
 - 普通公开题面可设置有限 TTL 的本地缓存；失败结果不长期缓存。
 - DeepSeek 调用按模式使用明确超时：快速响应默认 30 秒，深度思考默认 300 秒；最多一次输出修复重试。
 - Streamlit 使用 `st.status` 呈现阶段；用户停止等待时不得保存未完成回复。
+- 页面按 `st.navigation` 多页组织，只计算当前页；侧边栏承载全局同步，主题由 `.streamlit/config.toml` 定义。
 - 超时、连接、认证和服务状态错误应保留可操作的安全分类，不统一误报为“无法连接服务器”。
 - 待重试状态继续显示输入框和直接结束入口，不把用户锁在模型调用上。
 - Streamlit session state 只保存页面状态，持久数据进入 SQLite。

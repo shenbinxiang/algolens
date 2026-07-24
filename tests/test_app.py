@@ -1,4 +1,4 @@
-"""Streamlit interaction tests for the Codeforces Handle sync page."""
+"""Streamlit interaction tests for the multipage AlgoLens app shell."""
 
 from __future__ import annotations
 
@@ -43,8 +43,9 @@ def _start_app(
     *,
     deepseek_enabled: bool = False,
     codeforces_authenticated: bool = False,
+    page: str = "app_pages/dashboard.py",
 ) -> AppTest:
-    """Start the app with an isolated local database."""
+    """Start the app with an isolated local database on the given page."""
     for name in (
         "DEEPSEEK_API_KEY",
         "DEEPSEEK_BASE_URL",
@@ -64,7 +65,10 @@ def _start_app(
         monkeypatch.setenv("CODEFORCES_API_KEY", "fake-cf-key")
         monkeypatch.setenv("CODEFORCES_API_SECRET", "fake-cf-secret")
     monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "app.db"))
-    return AppTest.from_file("app.py").run()
+    app = AppTest.from_file("app.py").run()
+    if page != "app_pages/dashboard.py":
+        app = app.switch_page(page).run()
+    return app
 
 
 def _insert_profile(database_path: Path) -> int:
@@ -399,7 +403,7 @@ def test_review_page_imports_public_statement_into_editable_preview(
         "import_from_url",
         lambda _service, _url: _imported_statement(),
     )
-    app = _start_app(monkeypatch, tmp_path)
+    app = _start_app(monkeypatch, tmp_path, page="app_pages/review.py")
 
     import_input = next(
         item for item in app.text_input if item.label == "Codeforces 题目链接"
@@ -455,7 +459,7 @@ def test_review_page_requires_import_confirmation_before_creating_session(
         )
 
     monkeypatch.setattr(DeepSeekClient, "complete", fake_complete)
-    app = _start_app(monkeypatch, tmp_path, deepseek_enabled=True)
+    app = _start_app(monkeypatch, tmp_path, deepseek_enabled=True, page="app_pages/review.py")
     next(
         item for item in app.text_input if item.label == "Codeforces 题目链接"
     ).set_value("https://codeforces.com/contest/1/problem/A")
@@ -510,7 +514,7 @@ def test_review_page_import_failure_keeps_manual_input_available(
         "import_from_url",
         reject_import,
     )
-    app = _start_app(monkeypatch, tmp_path)
+    app = _start_app(monkeypatch, tmp_path, page="app_pages/review.py")
     next(
         item for item in app.text_input if item.label == "Codeforces 题目链接"
     ).set_value("https://codeforces.com/contest/1/problem/A")
@@ -530,7 +534,7 @@ def test_today_training_links_all_three_recommendation_types(
     """Each available daily task renders the exact deterministic CF link."""
     _insert_daily_plan(tmp_path / "app.db")
 
-    app = _start_app(monkeypatch, tmp_path)
+    app = _start_app(monkeypatch, tmp_path, page="app_pages/training.py")
 
     assert not app.exception
     link_buttons = app.get("link_button")
@@ -548,7 +552,7 @@ def test_today_training_omits_link_when_saved_problem_is_missing(
     """A plan whose problem was removed never renders a broken navigation link."""
     _insert_daily_plan(tmp_path / "app.db", remove_problem=True)
 
-    app = _start_app(monkeypatch, tmp_path)
+    app = _start_app(monkeypatch, tmp_path, page="app_pages/training.py")
 
     assert not app.exception
     assert app.get("link_button") == []
@@ -620,6 +624,7 @@ def test_feedback_upgrade_full_review_flow_from_source_to_confirmed_diagnosis(
         tmp_path,
         deepseek_enabled=True,
         codeforces_authenticated=True,
+        page="app_pages/review.py",
     )
 
     source_picker = next(
@@ -690,6 +695,7 @@ def test_feedback_upgrade_full_review_flow_from_source_to_confirmed_diagnosis(
         tmp_path,
         deepseek_enabled=True,
         codeforces_authenticated=True,
+        page="app_pages/review.py",
     )
     assert not refreshed.exception
     assert any(button.label == "我卡住了" for button in refreshed.button)
@@ -739,6 +745,7 @@ def test_review_page_rejects_live_contest_without_confirmation(
         monkeypatch,
         tmp_path,
         deepseek_enabled=True,
+        page="app_pages/review.py",
     )
     _fill_review_form(app)
 
@@ -782,7 +789,7 @@ def test_review_pace_and_thinking_mode_restore_independently(
         )
 
     monkeypatch.setattr(DeepSeekClient, "complete", fake_complete)
-    app = _start_app(monkeypatch, tmp_path, deepseek_enabled=True)
+    app = _start_app(monkeypatch, tmp_path, deepseek_enabled=True, page="app_pages/review.py")
     assert app.segmented_control[0].value == "guided"
     assert app.segmented_control[1].value == "fast"
 
@@ -808,7 +815,7 @@ def test_review_pace_and_thinking_mode_restore_independently(
     assert json.loads(preference[0]) == "deep"
     assert requested_tiers == ["pro"]
 
-    refreshed = _start_app(monkeypatch, tmp_path, deepseek_enabled=True)
+    refreshed = _start_app(monkeypatch, tmp_path, deepseek_enabled=True, page="app_pages/review.py")
     assert refreshed.segmented_control[0].value == "deep_diagnosis"
     assert refreshed.segmented_control[1].value == "deep"
     refreshed.segmented_control[0].select("fast_locate").run()
@@ -819,7 +826,7 @@ def test_review_pace_and_thinking_mode_restore_independently(
     assert switched.learning_pace == "fast_locate"
     assert switched.thinking_mode == "deep"
 
-    refreshed = _start_app(monkeypatch, tmp_path, deepseek_enabled=True)
+    refreshed = _start_app(monkeypatch, tmp_path, deepseek_enabled=True, page="app_pages/review.py")
     refreshed.segmented_control[1].select("fast").run()
     with connect_database(database_path) as connection:
         switched = ReviewSessionRepository(connection).get(session.id)
@@ -833,7 +840,7 @@ def test_review_pace_and_thinking_mode_restore_independently(
     refreshed.run(timeout=10)
 
     assert requested_tiers == ["pro", "fast"]
-    restored = _start_app(monkeypatch, tmp_path, deepseek_enabled=True)
+    restored = _start_app(monkeypatch, tmp_path, deepseek_enabled=True, page="app_pages/review.py")
     assert restored.segmented_control[0].value == "fast_locate"
     assert restored.segmented_control[1].value == "fast"
 
@@ -874,7 +881,7 @@ def test_review_page_displays_saved_final_response_without_raw_reasoning(
                 created_at,
             )
 
-    app = _start_app(monkeypatch, tmp_path)
+    app = _start_app(monkeypatch, tmp_path, page="app_pages/review.py")
 
     assert not app.exception
     assert any(response in item.value for item in app.markdown)
@@ -890,7 +897,7 @@ def test_review_form_prefills_an_authenticated_local_submission(
     profile_id = _insert_profile(database_path)
     _insert_source_submission(database_path, profile_id)
 
-    app = _start_app(monkeypatch, tmp_path)
+    app = _start_app(monkeypatch, tmp_path, page="app_pages/review.py")
     source_picker = next(
         item
         for item in app.selectbox
@@ -946,7 +953,7 @@ def test_failed_answer_call_keeps_answer_and_offers_retry(
         )
 
     monkeypatch.setattr(DeepSeekClient, "complete", fake_complete)
-    app = _start_app(monkeypatch, tmp_path, deepseek_enabled=True)
+    app = _start_app(monkeypatch, tmp_path, deepseek_enabled=True, page="app_pages/review.py")
     _fill_review_form(app)
     app.checkbox[0].check()
     next(button for button in app.button if button.label == "开始复盘").click()
@@ -954,7 +961,7 @@ def test_failed_answer_call_keeps_answer_and_offers_retry(
 
     # Refresh after the form-to-conversation rerun so AppTest does not retain
     # widget handles for the form that has intentionally disappeared.
-    app = _start_app(monkeypatch, tmp_path, deepseek_enabled=True)
+    app = _start_app(monkeypatch, tmp_path, deepseek_enabled=True, page="app_pages/review.py")
     app.chat_input[0].set_value("这个回答必须先保存。")
     app.run(timeout=10)
 
@@ -965,7 +972,7 @@ def test_failed_answer_call_keeps_answer_and_offers_retry(
     assert messages[-1].role == "user"
     assert messages[-1].content == "这个回答必须先保存。"
 
-    refreshed = _start_app(monkeypatch, tmp_path, deepseek_enabled=True)
+    refreshed = _start_app(monkeypatch, tmp_path, deepseek_enabled=True, page="app_pages/review.py")
     assert any(button.label == "重试本轮" for button in refreshed.button)
     assert any(button.label == "直接结束" for button in refreshed.button)
     assert len(refreshed.chat_input) == 1
@@ -1010,7 +1017,7 @@ def test_review_can_end_without_model_or_candidate(
                 created_at,
             )
 
-    app = _start_app(monkeypatch, tmp_path, deepseek_enabled=False)
+    app = _start_app(monkeypatch, tmp_path, deepseek_enabled=False, page="app_pages/review.py")
     direct_end = next(
         button for button in app.button if button.label == "直接结束"
     )
@@ -1073,7 +1080,7 @@ def test_error_profile_page_shows_only_user_approved_sources(
         created_at=created_at,
     )
 
-    app = _start_app(monkeypatch, tmp_path)
+    app = _start_app(monkeypatch, tmp_path, page="app_pages/error_profile.py")
 
     assert not app.exception
     metrics = {metric.label: str(metric.value) for metric in app.metric}
@@ -1112,10 +1119,114 @@ def test_error_profile_page_has_an_explanatory_empty_state(
     database_path = tmp_path / "app.db"
     _insert_profile(database_path)
 
-    app = _start_app(monkeypatch, tmp_path)
+    app = _start_app(monkeypatch, tmp_path, page="app_pages/error_profile.py")
 
     assert not app.exception
     assert any(
         "还没有已确认的错因" in item.value
         for item in app.info
     )
+
+
+def test_review_materials_collapse_for_full_width_conversation(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """The materials panel collapses so the Tutor conversation takes full width."""
+    database_path = tmp_path / "app.db"
+    profile_id = _insert_profile(database_path)
+    created_at = datetime(2026, 7, 22, 6, tzinfo=timezone.utc)
+    with connect_database(database_path) as connection:
+        with connection:
+            session = ReviewSessionRepository(connection).create(
+                profile_id,
+                ReviewSessionDraft(
+                    problem_ref="Codeforces 1A",
+                    statement_text="synthetic statement text",
+                    constraints_text="1 <= n <= 10",
+                    source_code="synthetic line",
+                    initial_approach="synthetic approach",
+                ),
+                created_at,
+            )
+            ReviewMessageRepository(connection).create(
+                session.id,
+                ReviewMessageDraft(
+                    role="assistant",
+                    content="先检查最小输入。",
+                ),
+                created_at,
+            )
+
+    app = _start_app(monkeypatch, tmp_path, page="app_pages/review.py")
+
+    assert not app.exception
+    assert any(
+        "synthetic statement text" in item.value for item in app.markdown
+    )
+
+    next(button for button in app.button if button.label == "收起材料").click()
+    app.run()
+
+    assert not app.exception
+    assert all(
+        "synthetic statement text" not in item.value for item in app.markdown
+    )
+    assert any("Codeforces 1A" in item.value for item in app.caption)
+    assert any("先检查最小输入。" in item.value for item in app.markdown)
+
+    next(button for button in app.button if button.label == "展开材料").click()
+    app.run()
+
+    assert not app.exception
+    assert any(
+        "synthetic statement text" in item.value for item in app.markdown
+    )
+
+
+def test_review_conversation_renders_user_and_assistant_messages(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """User replies and Tutor answers both render in the conversation view."""
+    database_path = tmp_path / "app.db"
+    profile_id = _insert_profile(database_path)
+    created_at = datetime(2026, 7, 22, 6, tzinfo=timezone.utc)
+    with connect_database(database_path) as connection:
+        with connection:
+            session = ReviewSessionRepository(connection).create(
+                profile_id,
+                ReviewSessionDraft(
+                    problem_ref="Codeforces 1A",
+                    statement_text="synthetic statement",
+                    constraints_text="1 <= n <= 10",
+                    source_code="synthetic line",
+                    initial_approach="synthetic approach",
+                ),
+                created_at,
+            )
+            messages = ReviewMessageRepository(connection)
+            messages.create(
+                session.id,
+                ReviewMessageDraft(
+                    role="assistant",
+                    content="先检查最小输入会发生什么。",
+                ),
+                created_at,
+            )
+            messages.create(
+                session.id,
+                ReviewMessageDraft(
+                    role="user",
+                    content="n=1 时循环不会执行。",
+                ),
+                created_at,
+            )
+
+    app = _start_app(monkeypatch, tmp_path, page="app_pages/review.py")
+
+    assert not app.exception
+    assert any(
+        "先检查最小输入会发生什么。" in item.value for item in app.markdown
+    )
+    assert any("n=1 时循环不会执行。" in item.value for item in app.markdown)

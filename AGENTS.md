@@ -84,7 +84,9 @@ AlgoLens 是单用户、本地优先的 Codeforces 训练复盘工具。核心�
 
 ## 6. 模块边界
 
-- `app.py`：页面组合和事件调用，不放 SQL、HTTP 请求或长提示词。
+- `app.py`：应用入口，负责配置校验、数据库初始化、多页导航和侧边栏同步，不放 SQL、HTTP 请求或长提示词。
+- `app_pages/`：各页面（数据看板、题目复盘、错误画像、今日训练）的组合和事件调用，同样不放 SQL、HTTP 请求或长提示词。
+- `ui_common.py`：跨页面共享的 UI 辅助（设置获取、服务工厂）。
 - `config.py`：唯一允许直接读取环境变量的模块。
 - `database.py`：SQLite 连接、建表、迁移和 repository 操作。
 - `cf_client.py`：Codeforces HTTP 调用和响应解析。

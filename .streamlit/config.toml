@@ -1,0 +1,31 @@
+# AlgoLens 界面主题：亮色与暗色均可用，用户在设置中切换。
+# 只使用原生主题配置，不注入自定义 CSS。
+
+[theme]
+baseRadius = "8px"
+showWidgetBorder = true
+font = "sans-serif"
+
+[theme.light]
+primaryColor = "#2563eb"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f1f5f9"
+textColor = "#0f172a"
+codeBackgroundColor = "#f1f5f9"
+borderColor = "#cbd5e1"
+
+[theme.light.sidebar]
+backgroundColor = "#f8fafc"
+secondaryBackgroundColor = "#e8edf3"
+
+[theme.dark]
+primaryColor = "#3b82f6"
+backgroundColor = "#0f172a"
+secondaryBackgroundColor = "#1e293b"
+textColor = "#e2e8f0"
+codeBackgroundColor = "#1e293b"
+borderColor = "#334155"
+
+[theme.dark.sidebar]
+backgroundColor = "#0b1120"
+secondaryBackgroundColor = "#172033"

@@ -144,7 +144,11 @@ def test_app_starts_without_deepseek_key(
 
     assert not app.exception
     assert database_path.is_file()
-    assert any("未配置 DeepSeek API Key" in item.value for item in app.warning)
+
+    review = app.switch_page("app_pages/review.py").run()
+
+    assert not review.exception
+    assert any("未配置 DeepSeek API Key" in item.value for item in review.warning)
 
 
 def test_app_does_not_display_key_when_config_is_invalid(
