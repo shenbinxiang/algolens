@@ -49,10 +49,12 @@ class SubmissionSyncService:
         database_path: str | Path,
         client: CodeforcesSyncClient,
         *,
+        user_id: int | None = None,
         now: Callable[[], datetime] | None = None,
     ) -> None:
         self._database_path = Path(database_path)
         self._client = client
+        self._user_id = user_id
         self._now = now or (lambda: datetime.now(timezone.utc))
 
     def sync_handle(self, handle: str, *, count: int = 1000) -> SubmissionSyncResult:
@@ -76,7 +78,11 @@ class SubmissionSyncService:
                 profiles = ProfileRepository(connection)
                 problems = ProblemRepository(connection)
                 stored_submissions = SubmissionRepository(connection)
-                profile_id = profiles.upsert(user, synced_at)
+                profile_id = (
+                    profiles.upsert(user, synced_at)
+                    if self._user_id is None
+                    else profiles.update_owned(self._user_id, user, synced_at)
+                )
                 inserted_count = 0
                 for submission in submissions:
                     problem_id = problems.upsert(submission.problem, synced_at)

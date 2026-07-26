@@ -768,3 +768,81 @@ class AgentRun(AgentRunDraft):
 
     id: int = Field(gt=0)
     created_at: datetime
+
+
+UserStatus: TypeAlias = Literal["active", "locked", "disabled"]
+
+
+class UserAccount(BaseModel):
+    """One persisted AlgoLens login identity."""
+
+    id: int = Field(gt=0)
+    username: str = Field(min_length=1, max_length=100)
+    username_normalized: str = Field(min_length=1, max_length=100)
+    status: UserStatus
+    failed_login_count: int = Field(ge=0)
+    locked_until: datetime | None = None
+    cf_verified_at: datetime
+    last_login_at: datetime | None = None
+    password_changed_at: datetime
+    created_at: datetime
+    updated_at: datetime
+
+
+class CurrentUser(BaseModel):
+    """Read-only authenticated owner context passed to Streamlit pages."""
+
+    user_id: int = Field(gt=0)
+    profile_id: int = Field(gt=0)
+    username: str = Field(min_length=1, max_length=100)
+
+
+class CredentialStatus(BaseModel):
+    """Safe account-page credential metadata without recoverable secrets."""
+
+    user_id: int = Field(gt=0)
+    cf_configured: bool
+    deepseek_configured: bool
+    cf_key_suffix: str | None = Field(default=None, max_length=8)
+    cf_verified_at: datetime | None = None
+    deepseek_verified_at: datetime | None = None
+    key_version: int = Field(ge=1)
+    updated_at: datetime
+
+
+class DecryptedUserCredentials(BaseModel):
+    """Short-lived plaintext credentials used only to build external clients."""
+
+    model_config = ConfigDict(frozen=True)
+
+    cf_api_key: str = Field(min_length=1)
+    cf_api_secret: str = Field(min_length=1)
+    deepseek_api_key: str = Field(min_length=1)
+
+
+class AuthSession(BaseModel):
+    """Persisted session metadata; raw browser tokens are never included."""
+
+    id: int = Field(gt=0)
+    user_id: int = Field(gt=0)
+    created_at: datetime
+    last_seen_at: datetime
+    expires_at: datetime
+    idle_expires_at: datetime
+    revoked_at: datetime | None = None
+
+
+class IssuedAuthSession(BaseModel):
+    """One newly issued browser session with its one-time raw tokens."""
+
+    session: AuthSession
+    token: str = Field(min_length=32)
+    csrf_token: str = Field(min_length=32)
+
+
+class RegistrationResult(BaseModel):
+    """A completed account registration and initial authenticated session."""
+
+    user: UserAccount
+    profile_id: int = Field(gt=0)
+    issued_session: IssuedAuthSession

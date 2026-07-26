@@ -7,7 +7,8 @@ import streamlit as st
 from pydantic import ValidationError
 
 from algolens.config import Settings
-from algolens.cf_client import CodeforcesClient
+from algolens.cf_client import GLOBAL_CODEFORCES_RATE_LIMITER, CodeforcesClient
+from algolens.credential_service import CredentialServiceError
 from algolens.dashboard_service import DashboardServiceError
 from algolens.memory_service import MemoryService, MemoryServiceError
 from algolens.models import (
@@ -34,8 +35,11 @@ from algolens.review_service import (
 )
 from algolens.tutor_agent import DeepSeekClient, DeepSeekClientError
 from ui_common import (
+    get_current_user,
     get_dashboard_service,
+    get_deepseek_settings,
     get_settings,
+    is_deepseek_configured,
     render_actionable_error,
     render_empty_state,
 )
@@ -120,8 +124,16 @@ def run_review_turn(
     progress: ReviewProgressCallback | None = None,
 ) -> ReviewTurnResult:
     """Call the isolated Tutor client for one page-triggered conversation turn."""
-    with DeepSeekClient(settings) as client:
-        return ReviewService(settings.database_path, client).run_turn(
+    transient_settings = get_deepseek_settings()
+    current_user = get_current_user()
+    with DeepSeekClient(transient_settings) as client:
+        return ReviewService(
+            settings.database_path,
+            client,
+            owner_profile_id=(
+                current_user.profile_id if current_user is not None else None
+            ),
+        ).run_turn(
             session_id,
             hint_increase_limit=hint_increase_limit,
             pseudocode_unlocked=pseudocode_unlocked,
@@ -176,7 +188,7 @@ def run_review_turn_with_status(
             pseudocode_unlocked=pseudocode_unlocked,
             progress=report,
         )
-    except (ReviewServiceError, DeepSeekClientError):
+    except (ReviewServiceError, DeepSeekClientError, CredentialServiceError):
         status.update(
             label="处理未完成，未保存 Tutor 回复",
             state="error",
@@ -237,7 +249,11 @@ def submit_review_action(
             hint_increase_limit=action_result.hint_increase_limit,
             pseudocode_unlocked=action_result.pseudocode_unlocked,
         )
-    except (ReviewServiceError, DeepSeekClientError) as exc:
+    except (
+        ReviewServiceError,
+        DeepSeekClientError,
+        CredentialServiceError,
+    ) as exc:
         render_actionable_error(
             f"{exc} 你的操作已保存在本机。",
             next_step="保留当前页面，稍后使用“重试本轮”或补充说明。",
@@ -272,10 +288,16 @@ def complete_review_with_candidate(
     session_id: int,
 ) -> ReviewCompletionResult:
     """Generate a validated candidate before marking the review completed."""
-    with DeepSeekClient(settings) as client:
-        return MemoryService(settings.database_path, client).complete_review(
-            session_id
-        )
+    transient_settings = get_deepseek_settings()
+    current_user = get_current_user()
+    with DeepSeekClient(transient_settings) as client:
+        return MemoryService(
+            settings.database_path,
+            client,
+            owner_profile_id=(
+                current_user.profile_id if current_user is not None else None
+            ),
+        ).complete_review(session_id)
 
 
 def render_review_start_form(
@@ -381,7 +403,8 @@ def render_review_start_form(
         ):
             try:
                 with CodeforcesClient(
-                    str(settings.codeforces_api_base_url)
+                    str(settings.codeforces_api_base_url),
+                    rate_limiter=GLOBAL_CODEFORCES_RATE_LIMITER,
                 ) as contest_client, ProblemStatementClient() as statement_client:
                     imported = ReviewProblemImportService(
                         contest_client,
@@ -612,7 +635,11 @@ def render_review_start_form(
             hint_increase_limit=0,
             pseudocode_unlocked=False,
         )
-    except (ReviewServiceError, DeepSeekClientError) as exc:
+    except (
+        ReviewServiceError,
+        DeepSeekClientError,
+        CredentialServiceError,
+    ) as exc:
         render_actionable_error(
             f"{exc} 你填写的内容已保存在本机。",
             next_step="保留当前页面，稍后重新开始引导或继续输入。",
@@ -872,7 +899,11 @@ def render_active_review(
                     hint_increase_limit=retry_options.hint_increase_limit,
                     pseudocode_unlocked=retry_options.pseudocode_unlocked,
                 )
-            except (ReviewServiceError, DeepSeekClientError) as exc:
+            except (
+                ReviewServiceError,
+                DeepSeekClientError,
+                CredentialServiceError,
+            ) as exc:
                 render_actionable_error(
                     f"{exc} 已保存的操作不会丢失。",
                     next_step="稍后再次点击“重试本轮”，或补充说明后提交。",
@@ -914,7 +945,11 @@ def render_active_review(
                 hint_increase_limit=0,
                 pseudocode_unlocked=page_state.pseudocode_unlocked,
             )
-        except (ReviewServiceError, DeepSeekClientError) as exc:
+        except (
+            ReviewServiceError,
+            DeepSeekClientError,
+            CredentialServiceError,
+        ) as exc:
             render_actionable_error(
                 str(exc),
                 next_step="保留当前会话，稍后再次点击“重新开始引导”。",
@@ -932,7 +967,11 @@ def render_active_review(
         ):
             try:
                 complete_review_with_candidate(settings, session.id)
-            except (MemoryServiceError, DeepSeekClientError) as exc:
+            except (
+                MemoryServiceError,
+                DeepSeekClientError,
+                CredentialServiceError,
+            ) as exc:
                 render_actionable_error(
                     str(exc),
                     next_step=(
@@ -1047,7 +1086,7 @@ st.subheader("题目复盘")
 st.caption(
     "导入或填写题面和自己的代码，Tutor 会根据材料自主组织回复。"
 )
-if not settings.deepseek_enabled:
+if not is_deepseek_configured():
     st.warning(
         "未配置 DeepSeek API Key：已有复盘仍可查看，"
         "继续对话或生成结束诊断前请在本地配置 "
@@ -1078,8 +1117,18 @@ if snapshot is None:
     )
     st.stop()
 
-session_service = ReviewSessionService(settings.database_path)
-memory_service = MemoryService(settings.database_path)
+current_user = get_current_user()
+owner_profile_id = (
+    current_user.profile_id if current_user is not None else None
+)
+session_service = ReviewSessionService(
+    settings.database_path,
+    owner_profile_id=owner_profile_id,
+)
+memory_service = MemoryService(
+    settings.database_path,
+    owner_profile_id=owner_profile_id,
+)
 try:
     page_state = session_service.load_latest_active(snapshot.profile.id)
 except (ReviewServiceError, MemoryServiceError) as exc:

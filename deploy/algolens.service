@@ -1,5 +1,5 @@
 [Unit]
-Description=AlgoLens single-user Streamlit application
+Description=AlgoLens authenticated multi-user Streamlit application
 Wants=network-online.target
 After=network-online.target
 
@@ -12,7 +12,7 @@ EnvironmentFile=/opt/algolens/deploy/.env.production
 Environment=HOME=/opt/algolens/deploy/runtime/home
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONUNBUFFERED=1
-ExecStart=/opt/algolens/.venv/bin/streamlit run /opt/algolens/app.py --server.address=127.0.0.1 --server.port=8501 --server.headless=true --client.showErrorDetails=false --browser.gatherUsageStats=false
+ExecStart=/opt/algolens/.venv/bin/streamlit run /opt/algolens/asgi_app.py --server.address=127.0.0.1 --server.port=8501 --server.headless=true --client.showErrorDetails=false --browser.gatherUsageStats=false
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=30

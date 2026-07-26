@@ -4,11 +4,12 @@
 虚拟环境、systemd 单进程托管、SQLite 持久化目录、Nginx HTTPS
 反向代理和独立访问密码。
 
-当前应用本身没有登录或多用户隔离。公网入口必须保留 Nginx Basic
-Auth，不能把 Streamlit 的 `8501` 端口直接开放到公网，也不要运行多个
-进程共享同一份 SQLite 数据库。
+当前生产实例仍运行 V0.2 单用户入口。仓库已完成 V0.3 应用内登录和
+多用户隔离，但生产 T082 灰度、owner 核对与回滚演练尚未完成。公网
+必须继续保留 Nginx Basic Auth，不能把 Streamlit 的 `8501` 端口直接
+开放到公网，也不要运行多个进程共享同一份 SQLite 数据库。
 
-V0.3 已批准规划应用内注册、每用户凭据和数据隔离，但尚未部署。完整
+V0.3 的 T075～T081 已完成并通过本地回归，但尚未部署。完整
 切换条件见 `docs/MULTI_USER_PLAN.md`；T082 完成以前不得移除本文的
 共享 Basic Auth。
 
@@ -254,3 +255,61 @@ Docker；本次安装但未使用的 Docker、containerd 和 socket 服务均已
 
 目标部署仍保持单进程和 `127.0.0.1:8501` 回环监听；多用户登录不等于
 允许公开 8501，也不允许多个进程共享当前 SQLite。
+
+### 12.1 灰度前本地验收
+
+```bash
+.venv/bin/python -m pytest -q tests/test_multi_user.py
+.venv/bin/python -m pytest -q
+.venv/bin/python -m compileall -q \
+  asgi_app.py app.py ui_common.py app_pages src scripts tests
+```
+
+使用临时库启动时必须配置独立测试主密钥：
+
+```bash
+DATABASE_PATH=/tmp/algolens-v03-smoke.db \
+AUTH_MASTER_KEY=<32-byte-url-safe-base64> \
+APP_ENV=test \
+.venv/bin/streamlit run asgi_app.py \
+  --server.address=127.0.0.1 --server.port=8514 --server.headless=true
+```
+
+未登录访问 `/` 应返回 303 到 `/auth/login`，健康端点应返回 `ok`；
+自动化测试还需确认未登录 WebSocket 以 4401 拒绝。
+
+### 12.2 数据库迁移与恢复点
+
+停止切换前先执行一致性备份。迁移脚本会再次生成一份备份，核对全部业务
+表行数、外键、完整性、WAL 和未归属记录：
+
+```bash
+/opt/algolens/.venv/bin/python scripts/migrate_multi_user.py \
+  --database /opt/algolens/deploy/runtime/data/algolens.db \
+  --backup-directory /opt/algolens/deploy/runtime/backups/
+```
+
+输出不得包含密码或 API Key。`unowned_private_records` 在 owner 注册前
+可以非零；owner 只有重新通过同一规范 CF Handle 的签名源码验证后，
+才能认领完全匹配的历史 profile。其他 profile 继续保持未归属且不可见。
+
+回滚前停止服务并保留当前 schema 6 数据库额外快照，然后恢复：
+
+1. 灰度前的 `algolens.service`。
+2. 灰度前的 Nginx Basic Auth 配置。
+3. 迁移脚本输出的备份数据库。
+4. 旧版本 commit/tag 对应源码和依赖。
+5. 启动后核对健康、四个页面和迁移前业务表计数。
+
+### 12.3 灰度顺序
+
+1. 生成并独立备份 `AUTH_MASTER_KEY`，只写入
+   `/opt/algolens/deploy/.env.production`，不得与数据库备份同位置。
+2. 安装锁定的 `argon2-cffi`、`cryptography` 依赖。
+3. 保存旧 systemd unit 和 Nginx 配置，执行数据库迁移审计。
+4. 部署仓库中的 ASGI systemd unit，但继续保留 Nginx Basic Auth。
+5. owner 使用自己的 CF/DeepSeek 凭据注册，核对历史数据计数。
+6. 至少两个邀请账号完成同步、复盘和跨用户 ID 访问验证。
+7. 验证 HTTPS Cookie、登录、退出、恢复和 Streamlit WebSocket。
+8. 完整执行一次旧 unit、旧代理和迁移前数据库恢复，再重新进入灰度。
+9. 只有以上结果全部记录通过后，才移除共享 Basic Auth 并发布 `0.3.0`。

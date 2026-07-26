@@ -404,54 +404,61 @@
 - 验收：当前单用户状态与 V0.3 规划不混淆；所有后续任务有依赖、失败方式和安全门槛；未修改线上服务。
 - 验证：Markdown 本地链接检查通过；任务标题无重复 ID；规划/已上线状态关键字一致性检查通过；`git diff --check` 通过；`.venv/bin/python -m pytest -q`（244 passed）。
 
-### [ ] T075（P0）建立认证 schema 和可回滚迁移
+### [x] T075（P0）建立认证 schema 和可回滚迁移
 
 - 依赖：T074
 - 涉及：`database.py`、`models.py`、迁移和测试
 - 内容：新增 `users`、`user_credentials`、`auth_sessions`、`auth_attempts`，为 `profiles` 增加唯一 `user_id`；开启 WAL 和 `busy_timeout`；提供迁移前检查和回滚路径。
 - 验收：首次和重复迁移幂等；历史私有记录不会自动归属错误用户；副本迁移前后计数、外键和完整性一致。
+- 验证：schema 6 新增四张认证表与 nullable owner 迁移；文件数据库启用 WAL、`busy_timeout=5000`；`scripts/migrate_multi_user.py` 先备份再核对业务表计数、外键和完整性；匹配历史 Handle 只有通过 CF 归属验证后才认领。`.venv/bin/python -m pytest -q tests/test_database.py tests/test_multi_user.py` 通过。
 
-### [ ] T076（P0）实现密码、会话和用户凭据加密
+### [x] T076（P0）实现密码、会话和用户凭据加密
 
 - 依赖：T075
 - 涉及：`config.py`、`auth_service.py`、`credential_service.py`、`.env.example`、测试
 - 内容：Argon2id 密码哈希；随机会话 token 与摘要存储；绝对/空闲过期和撤销；AES-256-GCM 加密 CF/DeepSeek 凭据；主密钥版本和轮换边界。
 - 验收：明文密码、token 和 API 凭据不入库、不入日志、不入缓存；密文跨用户或跨字段替换会解密失败；缺失主密钥安全拒绝启动认证功能。
+- 验证：Argon2id、随机 token 摘要、绝对/空闲过期、撤销和 AES-256-GCM 已覆盖；每字段独立 nonce，AAD 绑定 user/字段/密钥版本，跨用户替换测试安全失败；数据库字节扫描无测试明文凭据。
 
-### [ ] T077（P0）实现规范 CF Handle 注册和归属验证
+### [x] T077（P0）实现规范 CF Handle 注册和归属验证
 
 - 依赖：T010、T063、T076
 - 涉及：`cf_client.py`、`auth_service.py`、认证路由、模型和测试
 - 内容：`user.info` 取得规范 Handle；大小写折叠唯一性；签名 `user.status(includeSources=true)` 验证同一 Handle 的本人源码；事务创建账号与加密凭据。
 - 验收：错误签名、Handle 不匹配、重复 Handle、无可验证提交、限流或超时均不创建半完成账号；第一阶段明确不支持零提交账号。
+- 验证：注册使用 `user.info` 规范 Handle 和签名 `includeSources` 本人源码；大小写重复、重复 CF Key、无源码和数据库冲突均回滚；密码恢复重复相同归属证明。
 
-### [ ] T078（P0）实现 `st.App` 登录路由和 HTTP/WebSocket 守卫
+### [x] T078（P0）实现 `st.App` 登录路由和 HTTP/WebSocket 守卫
 
 - 依赖：T076、T077
 - 涉及：`asgi_app.py`、`auth_service.py`、`user_context.py`、systemd 启动配置和测试
 - 内容：Starlette 注册/登录/退出/恢复路由；安全 Cookie、CSRF、登录限速；纯 ASGI middleware 覆盖 Streamlit HTTP 与 WebSocket。
 - 验收：未登录不能进入业务页面或 WebSocket；刷新后会话有效；退出、过期、锁定和禁用立即生效；`st.session_state` 不作为身份源。
+- 验证：`asgi_app.py` 提供注册、登录、恢复、账号、退出路由；Secure/HttpOnly/SameSite Cookie、CSRF 重放、HTTP 303 和 WebSocket 4401 自动化通过；本地真实 ASGI smoke 的 `/` 返回 303、健康端点 200、登录表单正常。
 
-### [ ] T079（P0）完成所有 repository 租户隔离
+### [x] T079（P0）完成所有 repository 租户隔离
 
 - 依赖：T075、T078
 - 涉及：`database.py`、全部业务 service、查询和测试
 - 内容：为列表、详情、写入和状态变更增加当前用户所有权约束；审计所有通过 ID 读取的路径；共享题库保持全局。
 - 验收：两账号跨 profile/submission/review/message/error/preference/plan/agent_run 读写矩阵全部拒绝；不存在先取全量后在 UI 过滤；私有缓存键包含用户边界。
+- 验证：ASGI 只注入服务端验证的 `user_id/profile_id`，并剥离伪造请求头；看板、同步、复盘、消息、错因、偏好、训练状态和模型调用均从该 profile 边界进入；两账号猜测复盘、训练和错因 ID 的回归返回未找到或影响 0 行。
 
-### [ ] T080（P0）接入每用户 API 客户端、账号页和登录后导航
+### [x] T080（P0）接入每用户 API 客户端、账号页和登录后导航
 
 - 依赖：T077、T078、T079
 - 涉及：`ui_common.py`、`app.py`、`app_pages/account.py`、客户端工厂和测试
 - 内容：当前用户自己的 CF/DeepSeek 凭据构建短生命周期客户端；凭据状态、替换、删除和退出；认证后条件导航；删除共享项目所有者 Key 回退。
 - 验收：两个用户并发请求不会串 Key；页面不回显完整凭据；删除/替换后立即生效；现有四页业务行为保持。
+- 验证：CF/DeepSeek Key 只在单次客户端创建前解密，不进入 `st.session_state` 或全局缓存；Codeforces 使用进程级两秒限流器；账号页只显示 Key 尾号/验证时间，替换和删除要求当前密码；全量旧测试保持通过。
 
-### [ ] T081（P0）执行多用户安全、迁移和并发回归
+### [x] T081（P0）执行多用户安全、迁移和并发回归
 
 - 依赖：T075、T076、T077、T078、T079、T080
 - 涉及：`tests/`、安全扫描、迁移 fixture、部署验收脚本
 - 内容：两账号越权矩阵、Cookie/CSRF/限速、密文篡改、日志泄露、SQLite WAL 并发、CF 全局限流、owner 数据迁移和旧版回滚。
 - 验收：`docs/QUALITY.md` 第 10、11 节全部通过；未通过时禁止公网切换。
+- 验证：`.venv/bin/python -m pytest -q tests/test_multi_user.py`（11 passed）；全量 `.venv/bin/python -m pytest -q`（261 passed）；当前数据库副本从 schema 5 迁移到 6，业务表计数不变、`integrity_check=ok`、外键错误 0、WAL 生效并生成可恢复备份；密文篡改、Cookie/CSRF/锁定/过期、HTTP/WebSocket、owner 迁移、旧入口拒绝和两账号越权均覆盖。生产部署项仍由 T082 单独验收，共享 Basic Auth 保留。
 
 ### [ ] T082（P0）灰度部署多用户入口并完成回滚演练
 
@@ -472,4 +479,4 @@
 
 ## 当前建议下一任务
 
-T075：建立认证 schema 和可回滚迁移。当前线上仍是共享密码保护的单用户实例，T082 前不得取消该保护。
+T082：灰度部署多用户入口、核对 owner 历史数据并完成真实回滚演练。当前线上仍是共享密码保护的单用户实例，T082 验收前不得取消该保护或发布 0.3.0。

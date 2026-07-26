@@ -27,6 +27,7 @@ EXPECTED_COLUMNS = {
         "last_synced_at",
         "created_at",
         "updated_at",
+        "user_id",
     },
     "problems": {
         "id",
@@ -122,6 +123,54 @@ EXPECTED_COLUMNS = {
     },
     "problemset_cache": {"cache_id", "refreshed_at"},
     "problemset_cache_entries": {"problem_id"},
+    "users": {
+        "id",
+        "username",
+        "username_normalized",
+        "password_hash",
+        "status",
+        "failed_login_count",
+        "locked_until",
+        "cf_verified_at",
+        "last_login_at",
+        "password_changed_at",
+        "created_at",
+        "updated_at",
+    },
+    "user_credentials": {
+        "user_id",
+        "cf_api_key_ciphertext",
+        "cf_api_key_nonce",
+        "cf_api_secret_ciphertext",
+        "cf_api_secret_nonce",
+        "deepseek_api_key_ciphertext",
+        "deepseek_api_key_nonce",
+        "key_version",
+        "cf_key_fingerprint",
+        "cf_key_suffix",
+        "cf_verified_at",
+        "deepseek_verified_at",
+        "updated_at",
+    },
+    "auth_sessions": {
+        "id",
+        "user_id",
+        "token_hash",
+        "csrf_token_hash",
+        "created_at",
+        "last_seen_at",
+        "expires_at",
+        "idle_expires_at",
+        "revoked_at",
+    },
+    "auth_attempts": {
+        "id",
+        "username_normalized",
+        "source_fingerprint",
+        "action",
+        "outcome",
+        "created_at",
+    },
 }
 
 
@@ -160,7 +209,7 @@ def test_first_initialization_creates_versioned_schema(tmp_path: Path) -> None:
 
     assert database_path.is_file()
     assert result.schema_version == SCHEMA_VERSION
-    assert result.applied_versions == (1, 2, 3, 4, 5)
+    assert result.applied_versions == (1, 2, 3, 4, 5, 6)
     with connect_database(database_path) as connection:
         assert get_schema_version(connection) == SCHEMA_VERSION
         for table, expected_columns in EXPECTED_COLUMNS.items():
@@ -187,13 +236,14 @@ def test_version_one_database_upgrades_cache_and_review_preferences(
         connection.execute("CREATE TABLE problems (id INTEGER PRIMARY KEY)")
         connection.execute("CREATE TABLE submissions (submission_id INTEGER PRIMARY KEY)")
         connection.execute("CREATE TABLE review_sessions (id INTEGER PRIMARY KEY)")
+        connection.execute("CREATE TABLE profiles (id INTEGER PRIMARY KEY)")
         connection.execute("INSERT INTO review_sessions (id) VALUES (1)")
         connection.execute("PRAGMA user_version = 1")
 
     result = initialize_database(database_path)
 
-    assert result.schema_version == 5
-    assert result.applied_versions == (2, 3, 4, 5)
+    assert result.schema_version == 6
+    assert result.applied_versions == (2, 3, 4, 5, 6)
     with connect_database(database_path) as connection:
         assert _column_names(connection, "problemset_cache") == {
             "cache_id",

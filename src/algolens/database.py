@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Literal
@@ -13,11 +14,14 @@ from algolens.models import (
     AgentRunDraft,
     AgentValidationStatus,
     AnalyticsSubmission,
+    AuthSession,
     CodeforcesProblem,
     CodeforcesProblemStatistics,
     CodeforcesProblemset,
     CodeforcesSubmission,
     CodeforcesUser,
+    CredentialStatus,
+    CurrentUser,
     DatabaseInitializationResult,
     DashboardProfile,
     DailyTrainingPlan,
@@ -36,9 +40,10 @@ from algolens.models import (
     SavedDailyPlanItem,
     SubmissionReviewSource,
     ThinkingMode,
+    UserAccount,
 )
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
 class DatabaseError(RuntimeError):
@@ -51,6 +56,37 @@ class UnsupportedSchemaVersionError(DatabaseError):
 
 class DatabaseMigrationError(DatabaseError):
     """Raised when a schema migration cannot be applied atomically."""
+
+
+@dataclass(frozen=True)
+class EncryptedCredentialRecord:
+    """Encrypted credential fields returned only to the crypto service."""
+
+    user_id: int
+    cf_api_key_ciphertext: bytes
+    cf_api_key_nonce: bytes
+    cf_api_secret_ciphertext: bytes
+    cf_api_secret_nonce: bytes
+    deepseek_api_key_ciphertext: bytes
+    deepseek_api_key_nonce: bytes
+    key_version: int
+
+
+@dataclass(frozen=True)
+class ValidatedSessionRecord:
+    """Session lookup result with its verified owner and CSRF digest."""
+
+    session: AuthSession
+    current_user: CurrentUser
+    csrf_token_hash: bytes
+
+
+@dataclass(frozen=True)
+class UserPasswordRecord:
+    """User row plus its Argon2id hash for the authentication service."""
+
+    user: UserAccount
+    password_hash: str
 
 
 _MIGRATION_1 = (
@@ -229,24 +265,111 @@ _MIGRATION_5 = (
     "ALTER TABLE submissions ADD COLUMN source_synced_at TEXT",
 )
 
+_MIGRATION_6 = (
+    """
+    CREATE TABLE users (
+        id INTEGER PRIMARY KEY,
+        username TEXT NOT NULL,
+        username_normalized TEXT UNIQUE NOT NULL,
+        password_hash TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('active', 'locked', 'disabled')),
+        failed_login_count INTEGER NOT NULL DEFAULT 0 CHECK (failed_login_count >= 0),
+        locked_until TEXT,
+        cf_verified_at TEXT NOT NULL,
+        last_login_at TEXT,
+        password_changed_at TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    """
+    ALTER TABLE profiles
+    ADD COLUMN user_id INTEGER REFERENCES users(id) ON DELETE RESTRICT
+    """,
+    """
+    CREATE UNIQUE INDEX idx_profiles_user_unique
+    ON profiles(user_id) WHERE user_id IS NOT NULL
+    """,
+    """
+    CREATE TABLE user_credentials (
+        user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        cf_api_key_ciphertext BLOB NOT NULL,
+        cf_api_key_nonce BLOB NOT NULL,
+        cf_api_secret_ciphertext BLOB NOT NULL,
+        cf_api_secret_nonce BLOB NOT NULL,
+        deepseek_api_key_ciphertext BLOB NOT NULL,
+        deepseek_api_key_nonce BLOB NOT NULL,
+        key_version INTEGER NOT NULL CHECK (key_version >= 1),
+        cf_key_fingerprint TEXT UNIQUE NOT NULL,
+        cf_key_suffix TEXT NOT NULL,
+        cf_verified_at TEXT NOT NULL,
+        deepseek_verified_at TEXT,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE auth_sessions (
+        id INTEGER PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        token_hash BLOB UNIQUE NOT NULL,
+        csrf_token_hash BLOB NOT NULL,
+        created_at TEXT NOT NULL,
+        last_seen_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        idle_expires_at TEXT NOT NULL,
+        revoked_at TEXT
+    )
+    """,
+    """
+    CREATE TABLE auth_attempts (
+        id INTEGER PRIMARY KEY,
+        username_normalized TEXT,
+        source_fingerprint TEXT NOT NULL,
+        action TEXT NOT NULL CHECK (action IN ('register', 'login', 'recover')),
+        outcome TEXT NOT NULL CHECK (
+            outcome IN ('success', 'invalid', 'locked', 'rate_limited')
+        ),
+        created_at TEXT NOT NULL
+    )
+    """,
+    "CREATE INDEX idx_auth_sessions_user ON auth_sessions(user_id)",
+    """
+    CREATE INDEX idx_auth_attempts_source_action_time
+    ON auth_attempts(source_fingerprint, action, created_at)
+    """,
+    """
+    CREATE INDEX idx_auth_attempts_username_action_time
+    ON auth_attempts(username_normalized, action, created_at)
+    """,
+)
+
 _MIGRATIONS: dict[int, tuple[str, ...]] = {
     1: _MIGRATION_1,
     2: _MIGRATION_2,
     3: _MIGRATION_3,
     4: _MIGRATION_4,
     5: _MIGRATION_5,
+    6: _MIGRATION_6,
 }
 
 
 def connect_database(database_path: str | Path) -> sqlite3.Connection:
-    """Open a SQLite connection with foreign-key enforcement enabled."""
+    """Open SQLite with foreign keys, bounded waits, and file-backed WAL."""
     path = Path(database_path)
     if str(path) != ":memory:":
         path.parent.mkdir(parents=True, exist_ok=True)
 
-    connection = sqlite3.connect(path)
+    connection = sqlite3.connect(path, timeout=5.0)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
+    connection.execute("PRAGMA busy_timeout = 5000")
+    if str(path) != ":memory:":
+        journal_mode = str(
+            connection.execute("PRAGMA journal_mode = WAL").fetchone()[0]
+        ).lower()
+        if journal_mode != "wal":
+            connection.close()
+            raise DatabaseError("SQLite WAL mode could not be enabled")
     if connection.execute("PRAGMA foreign_keys").fetchone()[0] != 1:
         connection.close()
         raise DatabaseError("SQLite foreign-key enforcement could not be enabled")
@@ -301,6 +424,556 @@ def initialize_database(database_path: str | Path) -> DatabaseInitializationResu
         connection.close()
 
 
+def inspect_unowned_private_records(
+    connection: sqlite3.Connection,
+) -> dict[str, int]:
+    """Count legacy private records that still lack an explicit user owner."""
+    counts: dict[str, int] = {}
+    counts["profiles"] = int(
+        connection.execute(
+            "SELECT COUNT(*) FROM profiles WHERE user_id IS NULL"
+        ).fetchone()[0]
+    )
+    for table in ("submissions", "review_sessions", "user_preferences", "daily_plans"):
+        counts[table] = int(
+            connection.execute(
+                f"""
+                SELECT COUNT(*) FROM {table} AS private_row
+                JOIN profiles AS profile ON profile.id = private_row.profile_id
+                WHERE profile.user_id IS NULL
+                """
+            ).fetchone()[0]
+        )
+    counts["review_messages"] = int(
+        connection.execute(
+            """
+            SELECT COUNT(*) FROM review_messages AS message
+            JOIN review_sessions AS session ON session.id = message.session_id
+            JOIN profiles AS profile ON profile.id = session.profile_id
+            WHERE profile.user_id IS NULL
+            """
+        ).fetchone()[0]
+    )
+    counts["review_errors"] = int(
+        connection.execute(
+            """
+            SELECT COUNT(*) FROM review_errors AS error
+            JOIN review_sessions AS session ON session.id = error.session_id
+            JOIN profiles AS profile ON profile.id = session.profile_id
+            WHERE profile.user_id IS NULL
+            """
+        ).fetchone()[0]
+    )
+    counts["agent_runs"] = int(
+        connection.execute(
+            """
+            SELECT COUNT(*) FROM agent_runs AS run
+            JOIN review_sessions AS session ON session.id = run.session_id
+            JOIN profiles AS profile ON profile.id = session.profile_id
+            WHERE run.session_id IS NOT NULL AND profile.user_id IS NULL
+            """
+        ).fetchone()[0]
+    )
+    return counts
+
+
+def has_registered_users(database_path: str | Path) -> bool:
+    """Return whether a migrated database contains any login identities."""
+    connection = connect_database(database_path)
+    try:
+        return (
+            int(connection.execute("SELECT COUNT(*) FROM users").fetchone()[0])
+            > 0
+        )
+    finally:
+        connection.close()
+
+
+class UserRepository:
+    """Persist login identities without exposing hashes outside auth code."""
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+
+    def create(
+        self,
+        *,
+        username: str,
+        password_hash: str,
+        cf_verified_at: datetime,
+        created_at: datetime,
+    ) -> UserAccount:
+        """Create a canonical, case-insensitively unique user."""
+        normalized = username.casefold()
+        timestamp = _to_utc_iso(created_at)
+        cursor = self._connection.execute(
+            """
+            INSERT INTO users (
+                username, username_normalized, password_hash, status,
+                failed_login_count, cf_verified_at, password_changed_at,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, 'active', 0, ?, ?, ?, ?)
+            """,
+            (
+                username,
+                normalized,
+                password_hash,
+                _to_utc_iso(cf_verified_at),
+                timestamp,
+                timestamp,
+                timestamp,
+            ),
+        )
+        return self._require(int(cursor.lastrowid))
+
+    def get(self, user_id: int) -> UserAccount | None:
+        """Return a user by internal ID."""
+        if user_id <= 0:
+            raise ValueError("user_id must be positive")
+        row = self._connection.execute(
+            "SELECT * FROM users WHERE id = ?", (user_id,)
+        ).fetchone()
+        return _user_account_from_row(row) if row is not None else None
+
+    def get_by_username(self, username: str) -> UserAccount | None:
+        """Return a user using case-insensitive canonical Handle matching."""
+        row = self._connection.execute(
+            "SELECT * FROM users WHERE username_normalized = ?",
+            (username.strip().casefold(),),
+        ).fetchone()
+        return _user_account_from_row(row) if row is not None else None
+
+    def get_password_record(self, username: str) -> UserPasswordRecord | None:
+        """Return one login verifier record to the authentication service."""
+        row = self._connection.execute(
+            "SELECT * FROM users WHERE username_normalized = ?",
+            (username.strip().casefold(),),
+        ).fetchone()
+        if row is None:
+            return None
+        return UserPasswordRecord(
+            user=_user_account_from_row(row),
+            password_hash=str(row["password_hash"]),
+        )
+
+    def get_password_record_by_id(
+        self, user_id: int
+    ) -> UserPasswordRecord | None:
+        """Return one verifier record for a sensitive account operation."""
+        row = self._connection.execute(
+            "SELECT * FROM users WHERE id = ?", (user_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        return UserPasswordRecord(
+            user=_user_account_from_row(row),
+            password_hash=str(row["password_hash"]),
+        )
+
+    def record_failed_login(
+        self,
+        user_id: int,
+        *,
+        failed_login_count: int,
+        locked_until: datetime | None,
+        updated_at: datetime,
+    ) -> UserAccount:
+        """Persist bounded account lockout state after a failed password."""
+        cursor = self._connection.execute(
+            """
+            UPDATE users
+            SET failed_login_count = ?, locked_until = ?,
+                status = CASE WHEN ? IS NULL THEN 'active' ELSE 'locked' END,
+                updated_at = ?
+            WHERE id = ? AND status != 'disabled'
+            """,
+            (
+                failed_login_count,
+                _to_utc_iso(locked_until) if locked_until is not None else None,
+                "locked" if locked_until is not None else None,
+                _to_utc_iso(updated_at),
+                user_id,
+            ),
+        )
+        if cursor.rowcount != 1:
+            raise DatabaseError("user was not available for login")
+        return self._require(user_id)
+
+    def record_login_success(
+        self,
+        user_id: int,
+        logged_in_at: datetime,
+    ) -> UserAccount:
+        """Clear transient lockout state after successful authentication."""
+        cursor = self._connection.execute(
+            """
+            UPDATE users
+            SET failed_login_count = 0, locked_until = NULL, status = 'active',
+                last_login_at = ?, updated_at = ?
+            WHERE id = ? AND status != 'disabled'
+            """,
+            (_to_utc_iso(logged_in_at), _to_utc_iso(logged_in_at), user_id),
+        )
+        if cursor.rowcount != 1:
+            raise DatabaseError("user was not available for login")
+        return self._require(user_id)
+
+    def update_password(
+        self,
+        user_id: int,
+        password_hash: str,
+        changed_at: datetime,
+    ) -> UserAccount:
+        """Replace an Argon2id hash after verified account recovery."""
+        cursor = self._connection.execute(
+            """
+            UPDATE users
+            SET password_hash = ?, password_changed_at = ?,
+                failed_login_count = 0, locked_until = NULL,
+                status = 'active', updated_at = ?
+            WHERE id = ? AND status != 'disabled'
+            """,
+            (
+                password_hash,
+                _to_utc_iso(changed_at),
+                _to_utc_iso(changed_at),
+                user_id,
+            ),
+        )
+        if cursor.rowcount != 1:
+            raise DatabaseError("user was not available for password recovery")
+        return self._require(user_id)
+
+    def upgrade_password_hash(
+        self,
+        user_id: int,
+        password_hash: str,
+        updated_at: datetime,
+    ) -> None:
+        """Upgrade Argon2 parameters without changing password-change history."""
+        cursor = self._connection.execute(
+            """
+            UPDATE users SET password_hash = ?, updated_at = ?
+            WHERE id = ? AND status != 'disabled'
+            """,
+            (password_hash, _to_utc_iso(updated_at), user_id),
+        )
+        if cursor.rowcount != 1:
+            raise DatabaseError("user password hash could not be upgraded")
+
+    def _require(self, user_id: int) -> UserAccount:
+        user = self.get(user_id)
+        if user is None:
+            raise DatabaseError("user was not found")
+        return user
+
+
+class CredentialRepository:
+    """Persist only encrypted per-user external API credentials."""
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+
+    def upsert(
+        self,
+        record: EncryptedCredentialRecord,
+        *,
+        cf_key_fingerprint: str,
+        cf_key_suffix: str,
+        cf_verified_at: datetime,
+        deepseek_verified_at: datetime | None,
+        updated_at: datetime,
+    ) -> None:
+        """Create or rotate all encrypted credential fields atomically."""
+        self._connection.execute(
+            """
+            INSERT INTO user_credentials (
+                user_id, cf_api_key_ciphertext, cf_api_key_nonce,
+                cf_api_secret_ciphertext, cf_api_secret_nonce,
+                deepseek_api_key_ciphertext, deepseek_api_key_nonce,
+                key_version, cf_key_fingerprint, cf_key_suffix,
+                cf_verified_at, deepseek_verified_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                cf_api_key_ciphertext = excluded.cf_api_key_ciphertext,
+                cf_api_key_nonce = excluded.cf_api_key_nonce,
+                cf_api_secret_ciphertext = excluded.cf_api_secret_ciphertext,
+                cf_api_secret_nonce = excluded.cf_api_secret_nonce,
+                deepseek_api_key_ciphertext = excluded.deepseek_api_key_ciphertext,
+                deepseek_api_key_nonce = excluded.deepseek_api_key_nonce,
+                key_version = excluded.key_version,
+                cf_key_fingerprint = excluded.cf_key_fingerprint,
+                cf_key_suffix = excluded.cf_key_suffix,
+                cf_verified_at = excluded.cf_verified_at,
+                deepseek_verified_at = excluded.deepseek_verified_at,
+                updated_at = excluded.updated_at
+            """,
+            (
+                record.user_id,
+                record.cf_api_key_ciphertext,
+                record.cf_api_key_nonce,
+                record.cf_api_secret_ciphertext,
+                record.cf_api_secret_nonce,
+                record.deepseek_api_key_ciphertext,
+                record.deepseek_api_key_nonce,
+                record.key_version,
+                cf_key_fingerprint,
+                cf_key_suffix,
+                _to_utc_iso(cf_verified_at),
+                (
+                    _to_utc_iso(deepseek_verified_at)
+                    if deepseek_verified_at is not None
+                    else None
+                ),
+                _to_utc_iso(updated_at),
+            ),
+        )
+
+    def get_encrypted(self, user_id: int) -> EncryptedCredentialRecord | None:
+        """Return ciphertext fields for one owner."""
+        row = self._connection.execute(
+            "SELECT * FROM user_credentials WHERE user_id = ?", (user_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        return EncryptedCredentialRecord(
+            user_id=int(row["user_id"]),
+            cf_api_key_ciphertext=bytes(row["cf_api_key_ciphertext"]),
+            cf_api_key_nonce=bytes(row["cf_api_key_nonce"]),
+            cf_api_secret_ciphertext=bytes(row["cf_api_secret_ciphertext"]),
+            cf_api_secret_nonce=bytes(row["cf_api_secret_nonce"]),
+            deepseek_api_key_ciphertext=bytes(
+                row["deepseek_api_key_ciphertext"]
+            ),
+            deepseek_api_key_nonce=bytes(row["deepseek_api_key_nonce"]),
+            key_version=int(row["key_version"]),
+        )
+
+    def get_status(self, user_id: int) -> CredentialStatus | None:
+        """Return browser-safe credential configuration metadata."""
+        row = self._connection.execute(
+            """
+            SELECT user_id, cf_key_suffix, cf_verified_at,
+                   deepseek_verified_at, key_version, updated_at
+            FROM user_credentials WHERE user_id = ?
+            """,
+            (user_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        return CredentialStatus(
+            user_id=row["user_id"],
+            cf_configured=True,
+            deepseek_configured=True,
+            cf_key_suffix=row["cf_key_suffix"],
+            cf_verified_at=_parse_utc_iso(row["cf_verified_at"]),
+            deepseek_verified_at=_parse_utc_iso(row["deepseek_verified_at"]),
+            key_version=row["key_version"],
+            updated_at=_require_utc_iso(row["updated_at"]),
+        )
+
+    def delete(self, user_id: int) -> bool:
+        """Delete one user's credential ciphertext."""
+        cursor = self._connection.execute(
+            "DELETE FROM user_credentials WHERE user_id = ?", (user_id,)
+        )
+        return cursor.rowcount == 1
+
+
+class AuthSessionRepository:
+    """Persist only session and CSRF token digests."""
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+
+    def create(
+        self,
+        *,
+        user_id: int,
+        token_hash: bytes,
+        csrf_token_hash: bytes,
+        created_at: datetime,
+        expires_at: datetime,
+        idle_expires_at: datetime,
+    ) -> AuthSession:
+        """Create one revocable login session."""
+        timestamp = _to_utc_iso(created_at)
+        cursor = self._connection.execute(
+            """
+            INSERT INTO auth_sessions (
+                user_id, token_hash, csrf_token_hash, created_at,
+                last_seen_at, expires_at, idle_expires_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                user_id,
+                token_hash,
+                csrf_token_hash,
+                timestamp,
+                timestamp,
+                _to_utc_iso(expires_at),
+                _to_utc_iso(idle_expires_at),
+            ),
+        )
+        return self._require(int(cursor.lastrowid))
+
+    def get_validated(
+        self, token_hash: bytes
+    ) -> ValidatedSessionRecord | None:
+        """Load a session joined to its unique owned profile."""
+        row = self._connection.execute(
+            """
+            SELECT session.*, user.username, user.status AS user_status,
+                   profile.id AS profile_id
+            FROM auth_sessions AS session
+            JOIN users AS user ON user.id = session.user_id
+            JOIN profiles AS profile ON profile.user_id = user.id
+            WHERE session.token_hash = ? AND user.status = 'active'
+            """,
+            (token_hash,),
+        ).fetchone()
+        if row is None:
+            return None
+        return ValidatedSessionRecord(
+            session=_auth_session_from_row(row),
+            current_user=CurrentUser(
+                user_id=row["user_id"],
+                profile_id=row["profile_id"],
+                username=row["username"],
+            ),
+            csrf_token_hash=bytes(row["csrf_token_hash"]),
+        )
+
+    def touch(
+        self,
+        session_id: int,
+        *,
+        last_seen_at: datetime,
+        idle_expires_at: datetime,
+    ) -> None:
+        """Advance activity timestamps without changing absolute expiry."""
+        cursor = self._connection.execute(
+            """
+            UPDATE auth_sessions
+            SET last_seen_at = ?, idle_expires_at = ?
+            WHERE id = ? AND revoked_at IS NULL
+            """,
+            (
+                _to_utc_iso(last_seen_at),
+                _to_utc_iso(idle_expires_at),
+                session_id,
+            ),
+        )
+        if cursor.rowcount != 1:
+            raise DatabaseError("active auth session was not found")
+
+    def revoke_by_hash(self, token_hash: bytes, revoked_at: datetime) -> bool:
+        """Revoke one browser session by its token digest."""
+        cursor = self._connection.execute(
+            """
+            UPDATE auth_sessions SET revoked_at = ?
+            WHERE token_hash = ? AND revoked_at IS NULL
+            """,
+            (_to_utc_iso(revoked_at), token_hash),
+        )
+        return cursor.rowcount == 1
+
+    def rotate_csrf(self, session_id: int, csrf_token_hash: bytes) -> None:
+        """Replace the CSRF digest so a consumed token cannot be replayed."""
+        cursor = self._connection.execute(
+            """
+            UPDATE auth_sessions SET csrf_token_hash = ?
+            WHERE id = ? AND revoked_at IS NULL
+            """,
+            (csrf_token_hash, session_id),
+        )
+        if cursor.rowcount != 1:
+            raise DatabaseError("active auth session was not found")
+
+    def revoke_all_for_user(self, user_id: int, revoked_at: datetime) -> int:
+        """Revoke every active session after a sensitive account change."""
+        cursor = self._connection.execute(
+            """
+            UPDATE auth_sessions SET revoked_at = ?
+            WHERE user_id = ? AND revoked_at IS NULL
+            """,
+            (_to_utc_iso(revoked_at), user_id),
+        )
+        return int(cursor.rowcount)
+
+    def get(self, session_id: int) -> AuthSession | None:
+        """Return one session without its raw token."""
+        row = self._connection.execute(
+            "SELECT * FROM auth_sessions WHERE id = ?", (session_id,)
+        ).fetchone()
+        return _auth_session_from_row(row) if row is not None else None
+
+    def _require(self, session_id: int) -> AuthSession:
+        session = self.get(session_id)
+        if session is None:
+            raise DatabaseError("auth session was not found")
+        return session
+
+
+class AuthAttemptRepository:
+    """Persist bounded, non-secret authentication audit events."""
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+
+    def create(
+        self,
+        *,
+        username_normalized: str | None,
+        source_fingerprint: str,
+        action: Literal["register", "login", "recover"],
+        outcome: Literal["success", "invalid", "locked", "rate_limited"],
+        created_at: datetime,
+    ) -> None:
+        """Append one authentication outcome without raw IP or password."""
+        self._connection.execute(
+            """
+            INSERT INTO auth_attempts (
+                username_normalized, source_fingerprint, action, outcome,
+                created_at
+            ) VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                username_normalized,
+                source_fingerprint,
+                action,
+                outcome,
+                _to_utc_iso(created_at),
+            ),
+        )
+
+    def count_since(
+        self,
+        *,
+        source_fingerprint: str,
+        action: Literal["register", "login", "recover"],
+        since: datetime,
+    ) -> int:
+        """Count recent attempts for a privacy-preserving source digest."""
+        return int(
+            self._connection.execute(
+                """
+                SELECT COUNT(*) FROM auth_attempts
+                WHERE source_fingerprint = ? AND action = ? AND created_at >= ?
+                """,
+                (source_fingerprint, action, _to_utc_iso(since)),
+            ).fetchone()[0]
+        )
+
+    def delete_before(self, cutoff: datetime) -> int:
+        """Delete expired audit rows to prevent unbounded growth."""
+        cursor = self._connection.execute(
+            "DELETE FROM auth_attempts WHERE created_at < ?",
+            (_to_utc_iso(cutoff),),
+        )
+        return int(cursor.rowcount)
+
+
 class ProfileRepository:
     """Persist Codeforces profile facts using a caller-managed transaction."""
 
@@ -336,6 +1009,120 @@ class ProfileRepository:
         ).fetchone()
         if row is None:
             raise DatabaseError("profile upsert did not return a persisted row")
+        return int(row["id"])
+
+    def create_for_user(
+        self,
+        user_id: int,
+        user: CodeforcesUser,
+        created_at: datetime,
+    ) -> int:
+        """Create the one profile owned by an authenticated user."""
+        if user_id <= 0:
+            raise ValueError("user_id must be positive")
+        timestamp = _to_utc_iso(created_at)
+        existing = self._connection.execute(
+            """
+            SELECT id, user_id FROM profiles
+            WHERE cf_handle = ? COLLATE NOCASE OR user_id = ?
+            """,
+            (user.handle, user_id),
+        ).fetchone()
+        if existing is not None:
+            if existing["user_id"] == user_id:
+                return int(existing["id"])
+            if existing["user_id"] is None:
+                self._connection.execute(
+                    """
+                    UPDATE profiles
+                    SET user_id = ?, cf_handle = ?,
+                        current_rating = COALESCE(?, current_rating),
+                        max_rating = COALESCE(?, max_rating),
+                        updated_at = ?
+                    WHERE id = ? AND user_id IS NULL
+                    """,
+                    (
+                        user_id,
+                        user.handle,
+                        user.rating,
+                        user.max_rating,
+                        timestamp,
+                        existing["id"],
+                    ),
+                )
+                return int(existing["id"])
+            raise DatabaseError("Codeforces Handle already belongs to another user")
+        cursor = self._connection.execute(
+            """
+            INSERT INTO profiles (
+                user_id, cf_handle, current_rating, max_rating,
+                last_synced_at, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, NULL, ?, ?)
+            """,
+            (
+                user_id,
+                user.handle,
+                user.rating,
+                user.max_rating,
+                timestamp,
+                timestamp,
+            ),
+        )
+        return int(cursor.lastrowid)
+
+    def get_for_user(self, user_id: int) -> DashboardProfile | None:
+        """Return the profile owned by one authenticated user."""
+        if user_id <= 0:
+            raise ValueError("user_id must be positive")
+        row = self._connection.execute(
+            """
+            SELECT id, cf_handle, current_rating, last_synced_at
+            FROM profiles WHERE user_id = ?
+            """,
+            (user_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        return DashboardProfile(
+            id=row["id"],
+            cf_handle=row["cf_handle"],
+            current_rating=row["current_rating"],
+            last_synced_at=_parse_utc_iso(row["last_synced_at"]),
+        )
+
+    def update_owned(
+        self,
+        user_id: int,
+        user: CodeforcesUser,
+        synced_at: datetime,
+    ) -> int:
+        """Refresh only the profile proven to belong to ``user_id``."""
+        timestamp = _to_utc_iso(synced_at)
+        cursor = self._connection.execute(
+            """
+            UPDATE profiles
+            SET cf_handle = ?, current_rating = COALESCE(?, current_rating),
+                max_rating = COALESCE(?, max_rating),
+                last_synced_at = ?, updated_at = ?
+            WHERE user_id = ? AND lower(cf_handle) = lower(?)
+            """,
+            (
+                user.handle,
+                user.rating,
+                user.max_rating,
+                timestamp,
+                timestamp,
+                user_id,
+                user.handle,
+            ),
+        )
+        if cursor.rowcount != 1:
+            raise DatabaseError("authenticated profile ownership check failed")
+        row = self._connection.execute(
+            "SELECT id FROM profiles WHERE user_id = ?", (user_id,)
+        ).fetchone()
+        if row is None:
+            raise DatabaseError("authenticated profile was not found")
         return int(row["id"])
 
 
@@ -708,6 +1495,26 @@ class DashboardRepository:
             last_synced_at=_parse_utc_iso(row["last_synced_at"]),
         )
 
+    def get_profile(self, profile_id: int) -> DashboardProfile | None:
+        """Return one explicitly scoped profile."""
+        if profile_id <= 0:
+            raise ValueError("profile_id must be positive")
+        row = self._connection.execute(
+            """
+            SELECT id, cf_handle, current_rating, last_synced_at
+            FROM profiles WHERE id = ?
+            """,
+            (profile_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        return DashboardProfile(
+            id=row["id"],
+            cf_handle=row["cf_handle"],
+            current_rating=row["current_rating"],
+            last_synced_at=_parse_utc_iso(row["last_synced_at"]),
+        )
+
     def list_analytics_submissions(self, profile_id: int) -> tuple[AnalyticsSubmission, ...]:
         """Return normalized submission facts for deterministic analytics."""
         rows = self._connection.execute(
@@ -785,19 +1592,33 @@ class DashboardRepository:
         item_id: int,
         status: Literal["completed", "skipped"],
         updated_at: datetime,
+        *,
+        profile_id: int | None = None,
     ) -> None:
         """Mark one saved item completed or skipped without executing user code."""
         if item_id <= 0:
             raise ValueError("item_id must be positive")
         timestamp = _to_utc_iso(updated_at)
-        cursor = self._connection.execute(
-            """
-            UPDATE daily_plans
-            SET status = ?, completed_at = CASE WHEN ? = 'completed' THEN ? ELSE NULL END
-            WHERE id = ?
-            """,
-            (status, status, timestamp, item_id),
-        )
+        if profile_id is None:
+            cursor = self._connection.execute(
+                """
+                UPDATE daily_plans
+                SET status = ?,
+                    completed_at = CASE WHEN ? = 'completed' THEN ? ELSE NULL END
+                WHERE id = ?
+                """,
+                (status, status, timestamp, item_id),
+            )
+        else:
+            cursor = self._connection.execute(
+                """
+                UPDATE daily_plans
+                SET status = ?,
+                    completed_at = CASE WHEN ? = 'completed' THEN ? ELSE NULL END
+                WHERE id = ? AND profile_id = ?
+                """,
+                (status, status, timestamp, item_id, profile_id),
+            )
         if cursor.rowcount != 1:
             raise DatabaseError("daily plan item was not found")
 
@@ -847,13 +1668,26 @@ class ReviewSessionRepository:
         )
         return self._require(int(cursor.lastrowid))
 
-    def get(self, session_id: int) -> ReviewSession | None:
+    def get(
+        self,
+        session_id: int,
+        profile_id: int | None = None,
+    ) -> ReviewSession | None:
         """Return one persisted session, or ``None`` when it does not exist."""
         if session_id <= 0:
             raise ValueError("session_id must be positive")
-        row = self._connection.execute(
-            "SELECT * FROM review_sessions WHERE id = ?", (session_id,)
-        ).fetchone()
+        if profile_id is None:
+            row = self._connection.execute(
+                "SELECT * FROM review_sessions WHERE id = ?", (session_id,)
+            ).fetchone()
+        else:
+            row = self._connection.execute(
+                """
+                SELECT * FROM review_sessions
+                WHERE id = ? AND profile_id = ?
+                """,
+                (session_id, profile_id),
+            ).fetchone()
         return _review_session_from_row(row) if row is not None else None
 
     def get_latest_active(self, profile_id: int) -> ReviewSession | None:
@@ -1050,13 +1884,28 @@ class ReviewErrorRepository:
         )
         return self._require(int(cursor.lastrowid))
 
-    def get(self, error_id: int) -> ReviewError | None:
+    def get(
+        self,
+        error_id: int,
+        profile_id: int | None = None,
+    ) -> ReviewError | None:
         """Return one persisted diagnosis, or ``None`` when missing."""
         if error_id <= 0:
             raise ValueError("error_id must be positive")
-        row = self._connection.execute(
-            "SELECT * FROM review_errors WHERE id = ?", (error_id,)
-        ).fetchone()
+        if profile_id is None:
+            row = self._connection.execute(
+                "SELECT * FROM review_errors WHERE id = ?", (error_id,)
+            ).fetchone()
+        else:
+            row = self._connection.execute(
+                """
+                SELECT error.*
+                FROM review_errors AS error
+                JOIN review_sessions AS session ON session.id = error.session_id
+                WHERE error.id = ? AND session.profile_id = ?
+                """,
+                (error_id, profile_id),
+            ).fetchone()
         return _review_error_from_row(row) if row is not None else None
 
     def list_for_session(self, session_id: int) -> tuple[ReviewError, ...]:
@@ -1533,6 +2382,36 @@ def _timestamp_to_utc_iso(value: int) -> str:
     )
 
 
+def _user_account_from_row(row: sqlite3.Row) -> UserAccount:
+    """Validate one persisted login identity."""
+    return UserAccount(
+        id=row["id"],
+        username=row["username"],
+        username_normalized=row["username_normalized"],
+        status=row["status"],
+        failed_login_count=row["failed_login_count"],
+        locked_until=_parse_utc_iso(row["locked_until"]),
+        cf_verified_at=_require_utc_iso(row["cf_verified_at"]),
+        last_login_at=_parse_utc_iso(row["last_login_at"]),
+        password_changed_at=_require_utc_iso(row["password_changed_at"]),
+        created_at=_require_utc_iso(row["created_at"]),
+        updated_at=_require_utc_iso(row["updated_at"]),
+    )
+
+
+def _auth_session_from_row(row: sqlite3.Row) -> AuthSession:
+    """Validate one persisted authentication session."""
+    return AuthSession(
+        id=row["id"],
+        user_id=row["user_id"],
+        created_at=_require_utc_iso(row["created_at"]),
+        last_seen_at=_require_utc_iso(row["last_seen_at"]),
+        expires_at=_require_utc_iso(row["expires_at"]),
+        idle_expires_at=_require_utc_iso(row["idle_expires_at"]),
+        revoked_at=_parse_utc_iso(row["revoked_at"]),
+    )
+
+
 def _require_solved_count(value: object) -> int:
     """Reject incomplete cache rows before they reach recommendation code."""
     if not isinstance(value, int) or value < 0:
@@ -1559,3 +2438,5 @@ def _require_utc_iso(value: object) -> datetime:
     if parsed is None:
         raise ValueError("timestamp is required")
     return parsed
+    CredentialStatus,
+    CurrentUser,

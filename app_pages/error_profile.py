@@ -7,6 +7,7 @@ import streamlit as st
 from algolens.dashboard_service import DashboardServiceError
 from algolens.memory_service import MemoryService, MemoryServiceError
 from ui_common import (
+    get_current_user,
     get_dashboard_service,
     get_settings,
     render_actionable_error,
@@ -23,7 +24,13 @@ def _format_source_ids(source_ids: tuple[int, ...]) -> str:
 
 settings = get_settings()
 dashboard_service = get_dashboard_service()
-memory_service = MemoryService(settings.database_path)
+current_user = get_current_user()
+memory_service = MemoryService(
+    settings.database_path,
+    owner_profile_id=(
+        current_user.profile_id if current_user is not None else None
+    ),
+)
 
 st.subheader("错误画像")
 st.caption(

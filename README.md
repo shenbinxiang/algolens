@@ -1,6 +1,9 @@
 # AlgoLens
 
-AlgoLens 是面向 Codeforces 900～1600 分中文用户的单用户、本地优先训练复盘工具。它把“同步提交 → 发现薄弱点 → 引导复盘 → 确认错因 → 长期画像 → 今日训练”连成一个可重复的学习闭环。
+AlgoLens 是面向 Codeforces 900～1600 分中文用户的训练复盘工具。V0.2
+支持单用户、本地优先运行；仓库中的 V0.3 认证实现支持小规模、单进程
+多用户运行。它把“同步提交 → 发现薄弱点 → 引导复盘 → 确认错因 →
+长期画像 → 今日训练”连成一个可重复的学习闭环。
 
 当前仓库提供可运行的 MVP。功能进度以 [TASKS.md](TASKS.md) 为准。
 当前应用版本由根目录 [VERSION](VERSION) 管理，变更记录见
@@ -52,6 +55,16 @@ streamlit run app.py
 
 启动后打开终端显示的地址，通常是 [http://localhost:8501](http://localhost:8501)。
 
+`streamlit run app.py` 保留 V0.2 单用户模式。启用 V0.3 多用户入口时，
+必须先配置 `AUTH_MASTER_KEY`，然后运行：
+
+```bash
+streamlit run asgi_app.py
+```
+
+浏览器会被引导到 `/auth/register` 或 `/auth/login`。多用户模式不使用
+项目所有者的共享 CF/DeepSeek Key；每名用户注册时配置自己的凭据。
+
 第一次使用时：
 
 1. 在左侧输入 Codeforces Handle，点击“同步最近提交”。
@@ -78,6 +91,11 @@ streamlit run app.py
 | `CODEFORCES_API_SECRET` | 空 | 本人认证同步；必须与 Key 同时配置 |
 | `DATABASE_PATH` | `data/algolens.db` | 本地 SQLite 数据库路径 |
 | `APP_ENV` | `development` | `development`、`test` 或 `production` |
+| `AUTH_MASTER_KEY` | 空 | 多用户凭据 AES-256-GCM 主密钥；URL-safe Base64 编码的 32 字节 |
+| `AUTH_KEY_VERSION` | `1` | 服务器凭据密钥版本 |
+| `AUTH_SESSION_ABSOLUTE_SECONDS` | `604800` | 登录会话绝对有效期 |
+| `AUTH_SESSION_IDLE_SECONDS` | `86400` | 登录会话空闲有效期 |
+| `AUTH_COOKIE_NAME` | `algolens_session` | Secure/HttpOnly 登录 Cookie 名 |
 
 不要把填有真实凭据的 `.env` 提交到 Git。若只配置 Codeforces Key 或 Secret 其中一个，应用会拒绝启动并提示修正。
 
@@ -110,10 +128,14 @@ $env:DATABASE_PATH="data/algolens-demo.db"
 
 ```text
 app.py                         Streamlit 入口、导航和侧边栏同步
-app_pages/                     数据看板、题目复盘、错误画像、今日训练
+asgi_app.py                    多用户注册/登录路由与 HTTP/WebSocket 守卫
+app_pages/                     四个业务页与账号状态页
 ui_common.py                   跨页面 UI 辅助
 src/algolens/config.py         唯一读取环境变量的模块
 src/algolens/database.py       SQLite 初始化、迁移和仓储操作
+src/algolens/auth_service.py   Argon2id、注册、登录、会话与限速
+src/algolens/credential_service.py 用户 API 凭据 AEAD 加密
+src/algolens/user_context.py   ASGI 验证后的当前用户上下文
 src/algolens/cf_client.py      Codeforces 官方 API 客户端
 src/algolens/analytics.py      确定性统计和错误画像聚合
 src/algolens/recommender.py    确定性训练推荐
@@ -128,7 +150,9 @@ tests/                         Pytest 自动化测试
 
 ## 数据与隐私
 
-- DeepSeek 和 Codeforces 凭据只从本机环境变量或 `.env` 读取，不写入数据库或日志。
+- 单用户模式的 DeepSeek/Codeforces 凭据只来自环境变量或 `.env`。
+- 多用户模式把每用户凭据以 AES-256-GCM 密文写入 SQLite；主密钥只来自
+  服务器环境，明文 Key 不进入日志、缓存、会话状态或模型上下文。
 - 匿名同步只读取公开元数据；只有配置本人的 Codeforces 凭据后，才请求并保存本人源码。
 - SQLite、源码和复盘记录默认只保存在本机。使用 Tutor 时，当前复盘所需的题面、思路、代码和必要记忆摘要会发送到配置的 DeepSeek 接口。
 - 模型诊断先保存为候选；只有用户确认或修改确认后，才进入活动画像。
@@ -147,9 +171,10 @@ git status --short
 
 ## 当前限制
 
-- 第一版只支持单用户、中文界面和本地运行。
+- 多用户模式只面向单进程、小规模邀请测试；当前 SQLite 不支持多副本共享。
 - 只支持 Codeforces，不支持 AtCoder、牛客或 LeetCode。
-- 不提供在线代码执行、自动提交、多 Agent、向量数据库、登录权限、支付或排行榜。
+- 不提供在线代码执行、自动提交、多 Agent、向量数据库、支付或排行榜。
+- 第一阶段不支持没有可验证本人源码的 Codeforces 账号注册。
 - 比赛进行中不提供 AI 辅助。
 - 不读取其他用户源码；匿名模式只能得到公开提交元数据。
 - 题面自动导入只支持已结束的普通公开 Codeforces 比赛；私有比赛、Gym 和解析失败时需手动输入。
@@ -188,7 +213,7 @@ git status --short
 
 项目计划开源，但许可证尚未最终确认。首次公开发布前由项目所有者选择并添加正式 `LICENSE`，当前建议优先评估 MIT License。
 
-## 单用户服务器部署
+## 服务器部署
 
 当前生产实例使用 Python 虚拟环境和 systemd 托管。Streamlit 只监听
 服务器 `127.0.0.1:8501`，公网通过 Nginx、Let’s Encrypt HTTPS 和独立
@@ -197,12 +222,12 @@ Compose 备用方案。完整的服务器状态、访问、证书续期、数据
 备份、更新和回滚步骤见
 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)。
 
-## V0.3 多用户规划
+## V0.3 多用户状态
 
-项目所有者已批准规划下一阶段的独立注册与多用户隔离，但该功能尚未
-上线。目标是让用户使用规范 Codeforces Handle 注册，验证自己的 CF
-API Key/Secret，配置自己的 DeepSeek API Key，并只访问自己的提交、
-复盘、画像和训练计划。
+仓库已实现规范 CF Handle 注册、CF 归属验证、Argon2id 密码、加密的
+每用户 CF/DeepSeek 凭据、HTTP/WebSocket 会话守卫、SQL/服务层租户
+隔离和迁移审计脚本。当前生产服务器尚未完成 T082 灰度切换，因此仍在
+外层保留 Nginx 共享 Basic Auth。
 
 在认证、密钥加密、租户隔离、历史数据迁移和回滚演练全部完成前，线上
 继续使用当前共享访问密码。需求、架构、数据表、安全门槛和任务顺序见

@@ -14,7 +14,7 @@ RUN apt-get update \
 COPY requirements.lock.txt ./requirements.lock.txt
 RUN python -m pip install --requirement requirements.lock.txt
 
-COPY app.py ui_common.py ./
+COPY app.py asgi_app.py ui_common.py ./
 COPY app_pages ./app_pages
 COPY prompts ./prompts
 COPY scripts ./scripts
@@ -33,7 +33,7 @@ EXPOSE 8501
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD curl --fail --silent http://127.0.0.1:8501/_stcore/health || exit 1
 
-ENTRYPOINT ["streamlit", "run", "app.py", \
+ENTRYPOINT ["streamlit", "run", "asgi_app.py", \
     "--server.address=0.0.0.0", \
     "--server.port=8501", \
     "--server.headless=true", \

@@ -1,5 +1,6 @@
 """Tests for environment-backed settings and the startup shell."""
 
+import base64
 from pathlib import Path
 
 import pytest
@@ -24,6 +25,7 @@ def test_config_defaults_without_env_file_or_key() -> None:
     assert settings.codeforces_auth_enabled is False
     assert settings.database_path == Path("data/algolens.db")
     assert settings.app_env == "development"
+    assert settings.multi_user_enabled is False
 
 
 def test_environment_overrides_dotenv_values(tmp_path: Path) -> None:
@@ -109,6 +111,7 @@ def test_codeforces_credentials_must_be_configured_together(
         ("DEEPSEEK_TIMEOUT_DEEP_SECONDS", "-1"),
         ("DATABASE_PATH", ""),
         ("APP_ENV", "staging"),
+        ("AUTH_MASTER_KEY", "not-a-valid-32-byte-key"),
     ],
 )
 def test_invalid_required_setting_is_rejected(name: str, value: str) -> None:
@@ -133,6 +136,11 @@ def test_app_starts_without_deepseek_key(
         "CODEFORCES_API_SECRET",
         "DATABASE_PATH",
         "APP_ENV",
+        "AUTH_MASTER_KEY",
+        "AUTH_KEY_VERSION",
+        "AUTH_SESSION_ABSOLUTE_SECONDS",
+        "AUTH_SESSION_IDLE_SECONDS",
+        "AUTH_COOKIE_NAME",
     ):
         monkeypatch.delenv(name, raising=False)
     # An explicit empty environment value must override any local .env key.
@@ -164,3 +172,17 @@ def test_app_does_not_display_key_when_config_is_invalid(
     assert not app.exception
     assert len(app.error) == 1
     assert secret not in app.error[0].value
+
+
+def test_multi_user_master_key_is_validated_and_redacted() -> None:
+    """The ASGI auth layer accepts only a 32-byte URL-safe Base64 key."""
+    encoded = base64.urlsafe_b64encode(b"x" * 32).decode()
+    settings = load_settings(
+        env_file=None,
+        environ={"AUTH_MASTER_KEY": encoded},
+    )
+
+    assert settings.multi_user_enabled is True
+    assert settings.auth_master_key is not None
+    assert settings.auth_master_key.get_secret_value() == encoded
+    assert encoded not in repr(settings)

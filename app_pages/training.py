@@ -4,7 +4,11 @@ from datetime import date
 
 import streamlit as st
 
-from algolens.cf_client import CodeforcesClient, CodeforcesClientError
+from algolens.cf_client import (
+    GLOBAL_CODEFORCES_RATE_LIMITER,
+    CodeforcesClient,
+    CodeforcesClientError,
+)
 from algolens.dashboard_service import DashboardServiceError
 from algolens.problemset_cache import ProblemsetCacheError, ProblemsetCacheService
 from ui_common import (
@@ -87,7 +91,10 @@ if st.button("生成或刷新今日训练", type="primary", icon=":material/auto
         show_time=True,
     ):
         try:
-            with CodeforcesClient(str(settings.codeforces_api_base_url)) as client:
+            with CodeforcesClient(
+                str(settings.codeforces_api_base_url),
+                rate_limiter=GLOBAL_CODEFORCES_RATE_LIMITER,
+            ) as client:
                 cache_result = ProblemsetCacheService(
                     settings.database_path, client
                 ).get_problemset()
