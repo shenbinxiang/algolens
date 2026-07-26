@@ -119,11 +119,13 @@ class MemoryService:
         database_path: str | Path,
         client: TutorCompletionClient | None = None,
         *,
+        owner_profile_id: int | None = None,
         now: Callable[[], datetime] | None = None,
         prompt_dir: str | Path | None = None,
     ) -> None:
         self._database_path = Path(database_path)
         self._client = client
+        self._owner_profile_id = owner_profile_id
         self._now = now or (lambda: datetime.now(timezone.utc))
         self._prompt_dir = prompt_dir
 
@@ -205,6 +207,7 @@ class MemoryService:
         """Restore the newest candidate still waiting for the user's decision."""
         if profile_id <= 0:
             raise ValueError("profile_id must be positive")
+        self._assert_profile_owned(profile_id)
         self._prepare_database()
         connection = self._connect()
         try:
@@ -222,6 +225,7 @@ class MemoryService:
         """Return only confirmed or user-edited diagnoses for active memory."""
         if profile_id <= 0:
             raise ValueError("profile_id must be positive")
+        self._assert_profile_owned(profile_id)
         self._prepare_database()
         connection = self._connect()
         try:
@@ -242,6 +246,7 @@ class MemoryService:
         """Return active diagnoses with safe source details for the profile UI."""
         if profile_id <= 0:
             raise ValueError("profile_id must be positive")
+        self._assert_profile_owned(profile_id)
         self._prepare_database()
         connection = self._connect()
         try:
@@ -268,6 +273,7 @@ class MemoryService:
             session = ReviewSessionRepository(connection).get(session_id)
             if session is None:
                 raise MemoryReviewError("复盘会话不存在，无法检索历史记忆。")
+            self._assert_profile_owned(session.profile_id)
             records = ReviewErrorRepository(
                 connection
             ).list_active_memory_records(session.profile_id)
@@ -294,6 +300,7 @@ class MemoryService:
         """Aggregate confirmed local errors into a traceable personal profile."""
         if profile_id <= 0:
             raise ValueError("profile_id must be positive")
+        self._assert_profile_owned(profile_id)
         return calculate_error_profile(
             self.list_active_errors(profile_id),
             now=self._get_utc_now(),
@@ -533,6 +540,7 @@ class MemoryService:
             session = ReviewSessionRepository(connection).get(session_id)
             if session is None:
                 raise MemoryReviewError("复盘会话不存在，请重新选择题目。")
+            self._assert_profile_owned(session.profile_id)
             if session.status != "active":
                 raise MemoryReviewError("该复盘已经结束，不能重复生成候选错因。")
             messages = ReviewMessageRepository(connection).list_for_session(
@@ -677,12 +685,12 @@ class MemoryService:
             output_tokens=call.output_tokens,
         )
 
-    @staticmethod
     def _require_candidate(
+        self,
         repository: ReviewErrorRepository,
         error_id: int,
     ) -> ReviewError:
-        candidate = repository.get(error_id)
+        candidate = repository.get(error_id, self._owner_profile_id)
         if candidate is None:
             raise MemoryFeedbackError("候选错因不存在，请刷新页面。")
         if candidate.user_status != "candidate":
@@ -730,3 +738,10 @@ class MemoryService:
         if now.tzinfo is None or now.utcoffset() is None:
             raise ValueError("memory service clock must be timezone-aware")
         return now.astimezone(timezone.utc)
+
+    def _assert_profile_owned(self, profile_id: int) -> None:
+        if (
+            self._owner_profile_id is not None
+            and profile_id != self._owner_profile_id
+        ):
+            raise MemoryReviewError("复盘记录不存在。")

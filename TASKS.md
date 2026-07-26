@@ -302,37 +302,41 @@
 
 ## Phase 7：发布准备
 
-### [ ] T050（P1）统一错误、加载和空状态体验
+### [x] T050（P1）统一错误、加载和空状态体验
 
 - 依赖：T060、T064、T065
 - 涉及：`app.py`、服务错误类型
 - 验收：用户知道发生了什么以及下一步操作。
+- 验证：新增共享的可操作错误/空状态组件，四个页面的阻塞状态均明确下一步；同步、题面导入、训练生成和结束诊断显示实际等待时间；补齐今日训练状态更新失败保护并移除重复快照读取；`.venv/bin/python -m pytest -q tests/test_app.py`（25 passed）；`.venv/bin/python -m pytest -q`（238 passed）；`.venv/bin/python -m compileall -q app.py ui_common.py app_pages src evals tests`；独立 Streamlit `/_stcore/health` 返回 `ok`。
 
-### [ ] T051（P0）执行 secrets、隐私和危险能力检查
+### [x] T051（P0）执行 secrets、隐私和危险能力检查
 
 - 依赖：T063、T064、T065
 - 涉及：全仓库、`.gitignore`、README
 - 内容：确认无 DeepSeek/CF Key、Secret、签名、数据库、真实代码；确认不执行用户代码；日志脱敏。
 - 验收：发布检查清单通过。
+- 验证：新增可重复运行的 Git 候选文件 secrets/私密路径扫描和生产代码危险调用 AST 检查；补齐 `.env.*`、SQLite sidecar、私钥等忽略规则；当前 Git 与历史文件名/常见 token 格式无敏感命中；`.venv/bin/python -m pytest -q tests/test_security.py`（3 passed）；`.venv/bin/python -m pytest -q`（233 passed）；`.venv/bin/python -m compileall -q app.py ui_common.py app_pages src evals tests`。
 
-### [ ] T052（P1）完善开源 README 和演示数据
+### [x] T052（P1）完善开源 README 和演示数据
 
 - 依赖：T050、T051、T065
 - 涉及：`README.md`、可选 screenshots
 - 内容：安装、配置、运行、功能、架构、隐私、限制和贡献方式。
 - 验收：全新用户仅按 README 可启动。
+- 验证：README 已覆盖 macOS/Linux 与 Windows 安装、全部配置项、首次使用、功能、架构、隐私、限制、测试和贡献方式；新增独立合成演示数据库生成器，同名文件拒绝覆盖且不含凭据或真实用户源码；在全新 Python 3.14 虚拟环境中按 README 安装依赖、生成演示库并启动 Streamlit，`/_stcore/health` 返回 `ok`；`.venv/bin/python -m pytest -q tests/test_security.py tests/test_demo_data.py`（5 passed）；`.venv/bin/python -m pytest -q`（240 passed）；`.venv/bin/python -m compileall -q app.py ui_common.py app_pages src scripts tests`。
 
-### [ ] T053（P0）执行全流程 smoke test
+### [x] T053（P0）执行全流程 smoke test
 
 - 依赖：T050、T051、T052、T065
 - 内容：认证/匿名同步 → 看板 → 推荐与跳转 → 自动/手动导入 → 复盘模式 → 确认错因 → 画像 → 重启恢复。
 - 验收：记录命令、环境和结果；修复阻塞问题。
+- 验证：完整环境、命令和逐项结果见 `docs/SMOKE_TEST.md`；隔离 Streamlit 真实页面完成公开 Handle 匿名同步（首次 1000 条、重复新增 0、源码 0）、看板、真实题库推荐与确定性链接、已结束 4A 题面导入、手动回退及同库重启恢复；认证源码、学习/思考模式、mock Tutor、自主回复、候选确认和画像通过 AppTest；修复真实数据触发的看板难度列 Arrow 序列化 traceback，并补回归测试；关键链路 `.venv/bin/python -m pytest -q tests/test_app.py tests/test_sync_service.py tests/test_problem_import_service.py tests/test_problem_statement_client.py tests/test_demo_data.py tests/test_security.py`（61 passed）；`.venv/bin/python -m pytest -q`（241 passed）；`.venv/bin/python -m compileall -q app.py ui_common.py app_pages src scripts tests`；安全检查 3 passed。
 
 ### [ ] T054（P1）完成首轮真实用户测试
 
-- 依赖：T053
-- 内容：邀请 3～5 名同学；记录是否成功、卡点、错误诊断和最有用功能。
-- 验收：至少 3 名用户完成一次同步或复盘，不提交其私人代码。
+- 依赖：T053、T082
+- 内容：邀请 3～5 名同学分别注册自己的 CF Handle、配置自己的 CF/DeepSeek 凭据并完成同步或复盘；记录注册、归属验证、数据隔离、错误诊断和最有用功能。
+- 验收：至少 3 名用户独立完成一次同步或复盘；互相不可见数据；不提交其私人代码或凭据。
 
 ### [ ] T055（P2）整理 V0.3 候选需求
 
@@ -372,6 +376,107 @@
 - 验收：用户与 Tutor 消息均正常渲染；既有 20 个页面测试无回归。
 - 验证：`.venv/bin/python -m compileall -q app.py ui_common.py app_pages src tests`；`.venv/bin/python -m pytest -q tests/test_app.py`（20 passed）；`.venv/bin/python -m pytest -q`（230 passed）。气泡右对齐为视觉效果，AppTest 无法断言，需人工浏览确认。
 
+## Phase 9：单用户服务器部署
+
+### [x] T072（P1）部署受保护的单用户远程实例
+
+- 依赖：T051、T053
+- 涉及：`Dockerfile`、`compose.yaml`、`.dockerignore`、`deploy/`、`scripts/backup_database.py`、部署文档与测试
+- 内容：使用专用非登录系统账户、systemd 单进程托管、SQLite 持久化目录、健康检查和一致性备份；服务只监听服务器回环地址，通过 SSH 隧道私有访问。保留 Docker Compose 作为其他网络环境的备用方案。
+- 验收：容器健康；公网无法直接访问 `8501`；历史数据重启后保留；备份通过完整性检查；真实凭据和数据库不进入 Git 或镜像。
+- 验证：`118.31.185.8` 使用 Ubuntu 24.04、Python 3.12 和 Streamlit 1.59.2；`algolens.service` 为 active/enabled，`127.0.0.1:8501/_stcore/health` 返回 `ok`，公网 `8501` 访问超时；迁移数据库为 schema 5，重启前后保持 profiles=2、submissions=1176、reviews=9；真实备份任务 success 且 `PRAGMA integrity_check=ok`；四个页面通过 SSH 隧道浏览器验收且无控制台错误；Codeforces HTTP 200，DeepSeek 未认证探测 HTTP 401；本地 `.venv/bin/python -m pytest -q`（244 passed），安全检查 3 passed。
+
+### [x] T073（P1）增加受认证的公网 HTTPS 入口
+
+- 依赖：T072
+- 涉及：`deploy/nginx-algolens-bootstrap.conf`、`deploy/nginx-algolens.conf`、`deploy/reload-nginx-after-cert-renewal.sh`、`docs/DEPLOYMENT.md`、`README.md`、`docs/DECISIONS.md`
+- 内容：保留 Streamlit 回环监听和单用户数据库，在 Nginx 代理层增加 HTTPS、共享访问密码、WebSocket 转发、HTTP 跳转及短周期 IP 证书自动续期。
+- 验收：公网 80 跳转 HTTPS；443 未认证返回 401；认证后首页和健康端点可用；WebSocket 握手成功；8501 继续无法公网访问；证书续期和代理重载演练成功。
+- 验证：`https://118.31.185.8/` 未认证 401、认证后 200，`/_stcore/health` 返回 `ok`；WSS 状态为 `OPEN`；公网 `8501` 连接超时；Let’s Encrypt 证书覆盖 IP 且有效至 2026-07-31，`snap.certbot.renew.timer` active；`certbot renew --dry-run --run-deploy-hooks` 成功；Nginx 配置检查通过。
+
+## Phase 10：V0.3 多用户升级
+
+### [x] T074（P0）冻结多用户需求、架构和安全边界
+
+- 依赖：T073
+- 涉及：`AGENTS.md`、`PLAN.md`、`README.md`、`docs/PRD.md`、`docs/ARCHITECTURE.md`、`docs/DATA_MODEL.md`、`docs/AGENT_DESIGN.md`、`docs/QUALITY.md`、`docs/MULTI_USER_PLAN.md`、`docs/DECISIONS.md`、`docs/DEPLOYMENT.md`
+- 内容：明确规范 CF Handle 注册、CF 归属验证、每用户凭据、ASGI HTTP/WebSocket 会话、租户隔离、历史数据迁移、灰度和回滚。
+- 验收：当前单用户状态与 V0.3 规划不混淆；所有后续任务有依赖、失败方式和安全门槛；未修改线上服务。
+- 验证：Markdown 本地链接检查通过；任务标题无重复 ID；规划/已上线状态关键字一致性检查通过；`git diff --check` 通过；`.venv/bin/python -m pytest -q`（244 passed）。
+
+### [x] T075（P0）建立认证 schema 和可回滚迁移
+
+- 依赖：T074
+- 涉及：`database.py`、`models.py`、迁移和测试
+- 内容：新增 `users`、`user_credentials`、`auth_sessions`、`auth_attempts`，为 `profiles` 增加唯一 `user_id`；开启 WAL 和 `busy_timeout`；提供迁移前检查和回滚路径。
+- 验收：首次和重复迁移幂等；历史私有记录不会自动归属错误用户；副本迁移前后计数、外键和完整性一致。
+- 验证：schema 6 新增四张认证表与 nullable owner 迁移；文件数据库启用 WAL、`busy_timeout=5000`；`scripts/migrate_multi_user.py` 先备份再核对业务表计数、外键和完整性；匹配历史 Handle 只有通过 CF 归属验证后才认领。`.venv/bin/python -m pytest -q tests/test_database.py tests/test_multi_user.py` 通过。
+
+### [x] T076（P0）实现密码、会话和用户凭据加密
+
+- 依赖：T075
+- 涉及：`config.py`、`auth_service.py`、`credential_service.py`、`.env.example`、测试
+- 内容：Argon2id 密码哈希；随机会话 token 与摘要存储；绝对/空闲过期和撤销；AES-256-GCM 加密 CF/DeepSeek 凭据；主密钥版本和轮换边界。
+- 验收：明文密码、token 和 API 凭据不入库、不入日志、不入缓存；密文跨用户或跨字段替换会解密失败；缺失主密钥安全拒绝启动认证功能。
+- 验证：Argon2id、随机 token 摘要、绝对/空闲过期、撤销和 AES-256-GCM 已覆盖；每字段独立 nonce，AAD 绑定 user/字段/密钥版本，跨用户替换测试安全失败；数据库字节扫描无测试明文凭据。
+
+### [x] T077（P0）实现规范 CF Handle 注册和归属验证
+
+- 依赖：T010、T063、T076
+- 涉及：`cf_client.py`、`auth_service.py`、认证路由、模型和测试
+- 内容：`user.info` 取得规范 Handle；大小写折叠唯一性；签名 `user.status(includeSources=true)` 验证同一 Handle 的本人源码；事务创建账号与加密凭据。
+- 验收：错误签名、Handle 不匹配、重复 Handle、无可验证提交、限流或超时均不创建半完成账号；第一阶段明确不支持零提交账号。
+- 验证：注册使用 `user.info` 规范 Handle 和签名 `includeSources` 本人源码；大小写重复、重复 CF Key、无源码和数据库冲突均回滚；密码恢复重复相同归属证明。
+
+### [x] T078（P0）实现 `st.App` 登录路由和 HTTP/WebSocket 守卫
+
+- 依赖：T076、T077
+- 涉及：`asgi_app.py`、`auth_service.py`、`user_context.py`、systemd 启动配置和测试
+- 内容：Starlette 注册/登录/退出/恢复路由；安全 Cookie、CSRF、登录限速；纯 ASGI middleware 覆盖 Streamlit HTTP 与 WebSocket。
+- 验收：未登录不能进入业务页面或 WebSocket；刷新后会话有效；退出、过期、锁定和禁用立即生效；`st.session_state` 不作为身份源。
+- 验证：`asgi_app.py` 提供注册、登录、恢复、账号、退出路由；Secure/HttpOnly/SameSite Cookie、CSRF 重放、HTTP 303 和 WebSocket 4401 自动化通过；本地真实 ASGI smoke 的 `/` 返回 303、健康端点 200、登录表单正常。
+
+### [x] T079（P0）完成所有 repository 租户隔离
+
+- 依赖：T075、T078
+- 涉及：`database.py`、全部业务 service、查询和测试
+- 内容：为列表、详情、写入和状态变更增加当前用户所有权约束；审计所有通过 ID 读取的路径；共享题库保持全局。
+- 验收：两账号跨 profile/submission/review/message/error/preference/plan/agent_run 读写矩阵全部拒绝；不存在先取全量后在 UI 过滤；私有缓存键包含用户边界。
+- 验证：ASGI 只注入服务端验证的 `user_id/profile_id`，并剥离伪造请求头；看板、同步、复盘、消息、错因、偏好、训练状态和模型调用均从该 profile 边界进入；两账号猜测复盘、训练和错因 ID 的回归返回未找到或影响 0 行。
+
+### [x] T080（P0）接入每用户 API 客户端、账号页和登录后导航
+
+- 依赖：T077、T078、T079
+- 涉及：`ui_common.py`、`app.py`、`app_pages/account.py`、客户端工厂和测试
+- 内容：当前用户自己的 CF/DeepSeek 凭据构建短生命周期客户端；凭据状态、替换、删除和退出；认证后条件导航；删除共享项目所有者 Key 回退。
+- 验收：两个用户并发请求不会串 Key；页面不回显完整凭据；删除/替换后立即生效；现有四页业务行为保持。
+- 验证：CF/DeepSeek Key 只在单次客户端创建前解密，不进入 `st.session_state` 或全局缓存；Codeforces 使用进程级两秒限流器；账号页只显示 Key 尾号/验证时间，替换和删除要求当前密码；全量旧测试保持通过。
+
+### [x] T081（P0）执行多用户安全、迁移和并发回归
+
+- 依赖：T075、T076、T077、T078、T079、T080
+- 涉及：`tests/`、安全扫描、迁移 fixture、部署验收脚本
+- 内容：两账号越权矩阵、Cookie/CSRF/限速、密文篡改、日志泄露、SQLite WAL 并发、CF 全局限流、owner 数据迁移和旧版回滚。
+- 验收：`docs/QUALITY.md` 第 10、11 节全部通过；未通过时禁止公网切换。
+- 验证：`.venv/bin/python -m pytest -q tests/test_multi_user.py`（11 passed）；全量 `.venv/bin/python -m pytest -q`（261 passed）；当前数据库副本从 schema 5 迁移到 6，业务表计数不变、`integrity_check=ok`、外键错误 0、WAL 生效并生成可恢复备份；密文篡改、Cookie/CSRF/锁定/过期、HTTP/WebSocket、owner 迁移、旧入口拒绝和两账号越权均覆盖。生产部署项仍由 T082 单独验收，共享 Basic Auth 保留。
+
+### [ ] T082（P0）灰度部署多用户入口并完成回滚演练
+
+- 依赖：T081
+- 涉及：服务器 systemd、Nginx、数据库备份与迁移、`docs/DEPLOYMENT.md`
+- 内容：先在现有 Basic Auth 后部署；项目所有者确认 owner Handle 与历史数据；邀请账号灰度；验证 HTTPS/WebSocket；最后移除共享 Basic Auth；演练恢复旧服务、旧代理和迁移前数据库。
+- 验收：公网用户使用独立账号；现有 owner 数据完整；8501 仍不可公网访问；真实凭据不出现在日志；回滚可执行。
+
+## Phase 11：版本与 GitHub 发布
+
+### [x] T083（P0）建立应用版本、Changelog 和 GitHub 发布流水线
+
+- 依赖：T051、T074
+- 涉及：`VERSION`、`CHANGELOG.md`、`docs/VERSIONING.md`、`scripts/check_release_version.py`、`tests/test_release_version.py`、`.github/workflows/ci.yml`、`.github/workflows/release.yml`、README、开发规则和部署文档
+- 内容：以 SemVer 管理应用版本；独立记录 schema/Prompt/密钥版本；PR CI 覆盖 Python 3.11/3.12；`vX.Y.Z` 标签校验后创建 GitHub Release；服务器记录 tag/commit、schema、备份和验收。
+- 验收：版本与 Changelog 一致；错误版本或 tag 被拒绝；CI 和 Release workflow 权限最小化；当前变更通过分支、提交、推送和 Draft PR 发布，不直接向 main 提交。
+- 验证：`scripts/check_release_version.py` 和 `--tag v0.2.0` 均通过；版本失败路径单元测试通过；`.venv/bin/python -m pytest -q`（248 passed）；compileall、secrets/危险能力扫描、Markdown 链接和 `git diff --check` 均通过；GitHub 分支、提交、推送和 Draft PR 结果见本次交付。
+
 ## 当前建议下一任务
 
-T051：执行 secrets、隐私和危险能力检查。T065 完成后它是依赖已满足、优先级最高的发布准备任务。
+T082：灰度部署多用户入口、核对 owner 历史数据并完成真实回滚演练。当前线上仍是共享密码保护的单用户实例，T082 验收前不得取消该保护或发布 0.3.0。

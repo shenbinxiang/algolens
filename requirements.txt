@@ -4,5 +4,6 @@ httpx
 pydantic
 python-dotenv
 openai
+argon2-cffi
+cryptography
 pytest
-

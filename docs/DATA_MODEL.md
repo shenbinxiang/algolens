@@ -194,3 +194,95 @@ WHERE user_status IN ('confirmed', 'edited')
 - 不持久化 DeepSeek 原始 `reasoning_content`，只保存通过校验的分析摘要。
 - 导出评测案例前必须脱敏并获得用户同意。
 - 日志默认不打印题面和完整代码。
+
+## 5. V0.3 多用户表（schema 6 已实现）
+
+以下结构已由 T075 在 schema 6 实现。生产数据库只有执行带一致性备份的
+迁移后才会包含这些表；迁移本身不会把历史 profile 自动归给任意用户。
+
+### `users`
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | INTEGER PK | AlgoLens 用户 ID |
+| username | TEXT NOT NULL | Codeforces 返回的规范 Handle |
+| username_normalized | TEXT UNIQUE NOT NULL | 大小写折叠后的唯一登录名 |
+| password_hash | TEXT NOT NULL | Argon2id 哈希 |
+| status | TEXT NOT NULL | active/locked/disabled |
+| failed_login_count | INTEGER NOT NULL | 连续失败次数 |
+| locked_until | TEXT NULL | 临时锁定截止时间 |
+| cf_verified_at | TEXT NOT NULL | CF 归属验证时间 |
+| last_login_at | TEXT NULL | 最近成功登录 |
+| password_changed_at | TEXT NOT NULL | 最近修改密码 |
+| created_at | TEXT NOT NULL | UTC 时间 |
+| updated_at | TEXT NOT NULL | UTC 时间 |
+
+`profiles` 计划新增 `user_id INTEGER UNIQUE NOT NULL FK`，形成一个登录用户
+对应一个 CF profile。历史迁移期间允许短暂 NULL，但切换公网认证前必须
+全部处理或隔离。
+
+### `user_credentials`
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| user_id | INTEGER PK/FK | 所属用户 |
+| cf_api_key_ciphertext | BLOB NOT NULL | CF Key 密文 |
+| cf_api_key_nonce | BLOB NOT NULL | 独立随机 nonce |
+| cf_api_secret_ciphertext | BLOB NOT NULL | CF Secret 密文 |
+| cf_api_secret_nonce | BLOB NOT NULL | 独立随机 nonce |
+| deepseek_api_key_ciphertext | BLOB NOT NULL | DeepSeek Key 密文 |
+| deepseek_api_key_nonce | BLOB NOT NULL | 独立随机 nonce |
+| key_version | INTEGER NOT NULL | 服务器主密钥版本 |
+| cf_key_fingerprint | TEXT UNIQUE NOT NULL | 服务端 HMAC 指纹，防止一把 Key 重复注册 |
+| cf_verified_at | TEXT NOT NULL | 最近 CF 验证时间 |
+| deepseek_verified_at | TEXT NULL | 最近 DeepSeek 验证时间 |
+| updated_at | TEXT NOT NULL | UTC 时间 |
+
+密文使用 AES-256-GCM。`user_id`、凭据类型和 `key_version` 作为关联数据，
+防止密文被替换到其他用户或字段。服务器主密钥不进入此表。
+
+### `auth_sessions`
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | INTEGER PK | 会话 ID |
+| user_id | INTEGER NOT NULL FK | 所属用户 |
+| token_hash | BLOB UNIQUE NOT NULL | 随机 token 的 SHA-256 摘要 |
+| csrf_token_hash | BLOB NOT NULL | CSRF token 摘要 |
+| created_at | TEXT NOT NULL | UTC 时间 |
+| last_seen_at | TEXT NOT NULL | 最近活动 |
+| expires_at | TEXT NOT NULL | 绝对过期时间 |
+| idle_expires_at | TEXT NOT NULL | 空闲过期时间 |
+| revoked_at | TEXT NULL | 主动退出或管理员撤销 |
+
+数据库不保存浏览器持有的原始 token。
+
+### `auth_attempts`
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | INTEGER PK | 记录 ID |
+| username_normalized | TEXT NULL | 尝试的登录名，不记录密码 |
+| source_fingerprint | TEXT NOT NULL | 来源的 HMAC 摘要，不保存原始 IP |
+| action | TEXT NOT NULL | register/login/recover |
+| outcome | TEXT NOT NULL | success/invalid/locked/rate_limited |
+| created_at | TEXT NOT NULL | UTC 时间 |
+
+定期清理过期尝试记录，避免无限增长。
+
+## 6. V0.3 所有权和查询约束
+
+- `users.username_normalized` 唯一，阻止 Handle 大小写变体重复注册。
+- 每个私有详情查询必须通过 `users → profiles → 业务表` 验证所有权。
+- `submission_id` 仍保持全局唯一；写入时必须验证目标 `profile_id`
+  属于当前用户。
+- 全局问题表不增加 `user_id`，避免重复存储公共题库。
+- 业务外键只证明记录关系，不替代当前用户所有权检查。
+- 数据迁移必须先在副本执行并验证每条私有记录都有唯一 owner。
+
+## 7. V0.3 凭据与备份
+
+- 数据库备份会包含加密密文，但不包含服务器主密钥。
+- 主密钥必须独立备份和限制访问。
+- 主密钥轮换使用新 `key_version` 分批重加密，并保留可恢复检查点。
+- 任何备份、迁移、测试或报错都不得输出解密后的凭据。

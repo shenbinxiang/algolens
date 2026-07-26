@@ -70,6 +70,42 @@ class _ApiEnvelope(BaseModel):
     comment: str | None = None
 
 
+class CodeforcesRateLimiter:
+    """Process-wide request scheduler enforcing Codeforces' two-second rule."""
+
+    def __init__(
+        self,
+        *,
+        min_interval_seconds: float = 2.0,
+        clock: Callable[[], float] = time.monotonic,
+        sleeper: Callable[[float], None] = time.sleep,
+    ) -> None:
+        if min_interval_seconds < 2.0:
+            raise ValueError("min_interval_seconds must be at least 2 seconds")
+        self._min_interval_seconds = min_interval_seconds
+        self._clock = clock
+        self._sleeper = sleeper
+        self._last_request_at: float | None = None
+        self._lock = threading.Lock()
+
+    def acquire(self) -> None:
+        """Wait until the next process-wide request slot is available."""
+        with self._lock:
+            now = self._clock()
+            if self._last_request_at is not None:
+                remaining = (
+                    self._min_interval_seconds
+                    - (now - self._last_request_at)
+                )
+                if remaining > 0:
+                    self._sleeper(remaining)
+                    now = self._clock()
+            self._last_request_at = now
+
+
+GLOBAL_CODEFORCES_RATE_LIMITER = CodeforcesRateLimiter()
+
+
 class CodeforcesClient:
     """Call public Codeforces endpoints with validation and bounded retries."""
 
@@ -87,6 +123,7 @@ class CodeforcesClient:
         api_secret: str | None = None,
         unix_time: Callable[[], int] = lambda: int(time.time()),
         signature_nonce: Callable[[], str] = lambda: secrets.token_hex(3),
+        rate_limiter: CodeforcesRateLimiter | None = None,
     ) -> None:
         if timeout_seconds <= 0:
             raise ValueError("timeout_seconds must be positive")
@@ -111,6 +148,7 @@ class CodeforcesClient:
         self._signature_nonce = signature_nonce
         self._last_request_at: float | None = None
         self._rate_limit_lock = threading.Lock()
+        self._shared_rate_limiter = rate_limiter
         self._http = httpx.Client(
             base_url=f"{base_url.rstrip('/')}/",
             timeout=timeout_seconds,
@@ -358,6 +396,9 @@ class CodeforcesClient:
                 )
 
     def _wait_for_request_slot(self) -> None:
+        if self._shared_rate_limiter is not None:
+            self._shared_rate_limiter.acquire()
+            return
         with self._rate_limit_lock:
             now = self._clock()
             if self._last_request_at is not None:

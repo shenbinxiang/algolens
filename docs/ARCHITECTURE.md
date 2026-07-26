@@ -139,8 +139,113 @@ MVP 单用户，不引入队列、Redis 或 Celery。
 只有在 MVP 有真实使用后考虑：
 
 - FastAPI + 独立前端
-- 多用户认证
 - 异步任务队列
 - AtCoder/牛客适配器
 - 安全代码沙箱
 - 教练/训练组面板
+
+多用户认证已由项目所有者批准进入 V0.3 规划，方案见下一节和
+`docs/MULTI_USER_PLAN.md`。其他演进项仍未批准实施。
+
+## 8. V0.3 多用户架构（本地实现，生产灰度待完成）
+
+### 8.1 进程边界
+
+V0.3 继续保持一个 Python 进程和一份 SQLite，不拆独立前后端：
+
+```text
+Nginx HTTPS
+    |
+    v
+asgi_app.py: st.App
+    ├─ Starlette /auth/register、/auth/login、/auth/logout
+    ├─ 认证与会话 ASGI middleware（HTTP + WebSocket）
+    └─ app.py + app_pages/
+          |
+          +-- CurrentUserContext
+          +-- AuthService
+          +-- CredentialService
+          +-- 现有 services/repositories/clients
+```
+
+采用 ASGI 层而不是只在页面顶部判断 `session_state`，原因是登录必须覆盖
+首次 HTTP、Streamlit WebSocket 和刷新后的新连接。`session_state` 仍只
+负责单个标签页的临时 UI 状态。
+
+### 8.2 身份流
+
+```text
+浏览器提交登录
+→ AuthService 校验规范 Handle、Argon2id 密码和锁定状态
+→ 创建随机 session token
+→ SQLite 只保存 token 摘要
+→ 响应设置 Secure + HttpOnly + SameSite=Lax Cookie
+→ 后续 HTTP/WebSocket 由 middleware 校验 token
+→ CurrentUserContext 提供 user_id/profile_id
+→ 页面和服务只接收已验证的用户上下文
+```
+
+未认证请求不能依靠隐藏导航阻止访问；必须在进入业务页面和 WebSocket
+前拒绝。
+
+### 8.3 注册与 CF 归属验证
+
+```text
+Handle + 网站密码 + CF Key/Secret + DeepSeek Key
+→ Codeforces user.info 返回规范 Handle
+→ 签名 user.status(includeSources=true)
+→ 验证请求只对同一 Handle 返回本人源码
+→ CredentialService 加密凭据
+→ 事务创建 users、profiles、user_credentials
+```
+
+第一阶段对无可验证本人提交的账号安全拒绝。不得用“Handle 存在”替代
+归属验证。
+
+### 8.4 数据访问方向
+
+```text
+UI → CurrentUserContext → services
+                        → tenant-scoped repositories
+                        → per-user clients
+```
+
+新增禁止项：
+
+- 页面或服务自行相信表单中的 `user_id`、`profile_id`、`session_id`。
+- 查询全部私有记录后在 Python 或 UI 中过滤。
+- 跨用户复用包含凭据的 API client。
+- 把解密后的 Key 放入 `st.cache_resource` 或 `st.session_state`。
+- 只保护 HTTP、不保护 Streamlit WebSocket。
+
+### 8.5 共享与私有数据
+
+可全局共享：
+
+- `problems`
+- `problemset_cache`
+- `problemset_cache_entries`
+- 已清洗的普通公开题面缓存
+
+必须按用户隔离：
+
+- `profiles`
+- `submissions`
+- `review_sessions`、`review_messages`、`review_errors`
+- `user_preferences`
+- `daily_plans`
+- `agent_runs`
+- 用户凭据与登录会话
+
+### 8.6 并发边界
+
+- SQLite 开启 WAL、外键、`busy_timeout`，写事务保持短小。
+- 应用继续单进程运行。
+- Codeforces 限流器在进程内对所有用户统一排队。
+- 约 20 个并发会话、持续写锁冲突或需要多副本时，才启动
+  PostgreSQL/队列架构决策；本计划不提前实现。
+
+### 8.7 部署切换
+
+Nginx 共享 Basic Auth 只在多用户认证、迁移和回滚演练全部通过后移除。
+目标公网链路仍保留 Nginx HTTPS，应用继续只监听 `127.0.0.1:8501`。

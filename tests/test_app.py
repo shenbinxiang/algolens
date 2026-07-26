@@ -12,6 +12,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from algolens.cf_client import CodeforcesClient, CodeforcesTransportError
+from algolens.dashboard_service import DashboardService, DashboardServiceError
 from algolens.database import (
     DailyPlanRepository,
     ProblemRepository,
@@ -302,6 +303,72 @@ def test_handle_sync_shows_saved_submission_summary(
     assert any("下一步可在数据看板查看训练统计" in item.value for item in app.info)
 
 
+def test_dashboard_formats_mixed_problem_ratings_as_text(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Rated and unrated submissions use one Arrow-safe display type."""
+
+    def fake_get(
+        _client: httpx.Client,
+        url: str,
+        **_kwargs: object,
+    ) -> httpx.Response:
+        if url == "user.info":
+            result = [{"handle": "mixed_rating_user", "rating": 1200}]
+        elif url == "user.status":
+            result = [
+                {
+                    "id": 101,
+                    "creationTimeSeconds": 1_700_000_001,
+                    "problem": {
+                        "contestId": 1,
+                        "index": "A",
+                        "name": "Rated problem",
+                        "rating": 1000,
+                    },
+                    "verdict": "OK",
+                },
+                {
+                    "id": 102,
+                    "creationTimeSeconds": 1_700_000_002,
+                    "problem": {
+                        "contestId": 2,
+                        "index": "A",
+                        "name": "Unrated problem",
+                    },
+                    "verdict": "WRONG_ANSWER",
+                },
+            ]
+        else:
+            raise AssertionError(f"unexpected endpoint: {url}")
+        return httpx.Response(200, json={"status": "OK", "result": result})
+
+    monkeypatch.setattr(CodeforcesClient, "_wait_for_request_slot", lambda _self: None)
+    monkeypatch.setattr(httpx.Client, "get", fake_get)
+    app = _start_app(monkeypatch, tmp_path)
+
+    app.text_input[0].set_value("mixed_rating_user")
+    app.button[0].click().run(timeout=10)
+
+    recent_submissions = next(
+        table.value
+        for table in app.dataframe
+        if list(table.value.columns) == ["题目", "名称", "结果", "难度"]
+    )
+    assert recent_submissions["难度"].tolist() == ["未标", "1000"]
+    assert all(
+        isinstance(value, str)
+        for value in recent_submissions["难度"]
+    )
+    assert all(
+        "Serialization of dataframe to Arrow table was unsuccessful"
+        not in record.getMessage()
+        for record in caplog.records
+    )
+
+
 def test_handle_sync_displays_network_error(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -317,6 +384,32 @@ def test_handle_sync_displays_network_error(
 
     assert not app.exception
     assert any("无法连接 Codeforces" in item.value for item in app.error)
+    assert any("下一步" in item.value for item in app.error)
+
+
+@pytest.mark.parametrize(
+    ("page", "expected_action"),
+    [
+        ("app_pages/dashboard.py", "侧边栏"),
+        ("app_pages/review.py", "侧边栏"),
+        ("app_pages/error_profile.py", "侧边栏"),
+        ("app_pages/training.py", "侧边栏"),
+    ],
+)
+def test_primary_empty_states_explain_the_next_action(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    page: str,
+    expected_action: str,
+) -> None:
+    """Every page explains how a new user can leave its initial empty state."""
+    app = _start_app(monkeypatch, tmp_path, page=page)
+
+    assert not app.exception
+    assert any(
+        "下一步" in item.value and expected_action in item.value
+        for item in app.info
+    )
 
 
 def test_authenticated_handle_sync_passes_credentials_and_saves_own_source(
@@ -557,6 +650,36 @@ def test_today_training_omits_link_when_saved_problem_is_missing(
     assert not app.exception
     assert app.get("link_button") == []
     assert any("题目已不可用" in item.value for item in app.markdown)
+
+
+def test_today_training_status_failure_is_actionable(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """A failed status update stays on the page and tells the user what to do."""
+    _insert_daily_plan(tmp_path / "app.db")
+
+    def fail_update(
+        _service: DashboardService,
+        _item_id: int,
+        _status: str,
+    ) -> None:
+        raise DashboardServiceError("更新训练状态失败，请重试。")
+
+    monkeypatch.setattr(
+        DashboardService,
+        "update_daily_plan_status",
+        fail_update,
+    )
+    app = _start_app(monkeypatch, tmp_path, page="app_pages/training.py")
+    next(button for button in app.button if button.label == "完成").click()
+    app.run()
+
+    assert not app.exception
+    assert any(
+        "更新训练状态失败" in item.value and "下一步" in item.value
+        for item in app.error
+    )
 
 
 def test_feedback_upgrade_full_review_flow_from_source_to_confirmed_diagnosis(
@@ -1123,7 +1246,7 @@ def test_error_profile_page_has_an_explanatory_empty_state(
 
     assert not app.exception
     assert any(
-        "还没有已确认的错因" in item.value
+        "还没有已确认的错因" in item.value and "下一步" in item.value
         for item in app.info
     )
 

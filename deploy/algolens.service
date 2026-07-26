@@ -1,0 +1,38 @@
+[Unit]
+Description=AlgoLens authenticated multi-user Streamlit application
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=algolens
+Group=algolens
+WorkingDirectory=/opt/algolens
+EnvironmentFile=/opt/algolens/deploy/.env.production
+Environment=HOME=/opt/algolens/deploy/runtime/home
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/algolens/.venv/bin/streamlit run /opt/algolens/asgi_app.py --server.address=127.0.0.1 --server.port=8501 --server.headless=true --client.showErrorDetails=false --browser.gatherUsageStats=false
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+UMask=0077
+
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectControlGroups=true
+ProtectHome=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectSystem=strict
+ReadWritePaths=/opt/algolens/deploy/runtime
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=true
+LockPersonality=true
+RemoveIPC=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

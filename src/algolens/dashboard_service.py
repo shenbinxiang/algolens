@@ -34,9 +34,11 @@ class DashboardService:
         self,
         database_path: str | Path,
         *,
+        profile_id: int | None = None,
         now: Callable[[], datetime] | None = None,
     ) -> None:
         self._database_path = Path(database_path)
+        self._profile_id = profile_id
         self._now = now or (lambda: datetime.now(timezone.utc))
 
     def load_snapshot(self, plan_date: date) -> DashboardSnapshot | None:
@@ -49,7 +51,7 @@ class DashboardService:
 
         try:
             repository = DashboardRepository(connection)
-            profile = repository.get_latest_profile()
+            profile = self._load_profile(repository)
             if profile is None:
                 return None
             submissions = repository.list_analytics_submissions(profile.id)
@@ -78,7 +80,7 @@ class DashboardService:
         try:
             with connection:
                 dashboard = DashboardRepository(connection)
-                profile = dashboard.get_latest_profile()
+                profile = self._load_profile(dashboard)
                 if profile is None:
                     raise DashboardServiceError("请先同步 Codeforces Handle，再生成今日训练。")
                 submissions = dashboard.list_analytics_submissions(profile.id)
@@ -111,7 +113,10 @@ class DashboardService:
         try:
             with connection:
                 DashboardRepository(connection).update_daily_plan_status(
-                    item_id, status, self._get_utc_now()
+                    item_id,
+                    status,
+                    self._get_utc_now(),
+                    profile_id=self._profile_id,
                 )
         except (DatabaseError, sqlite3.Error) as exc:
             raise DashboardServiceError("更新训练状态失败，请重试。") from exc
@@ -129,3 +134,10 @@ class DashboardService:
         if now.tzinfo is None or now.utcoffset() is None:
             raise ValueError("dashboard clock must return a timezone-aware datetime")
         return now.astimezone(timezone.utc)
+
+    def _load_profile(
+        self, repository: DashboardRepository
+    ):
+        if self._profile_id is None:
+            return repository.get_latest_profile()
+        return repository.get_profile(self._profile_id)

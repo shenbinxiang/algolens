@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import base64
+import binascii
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal
@@ -35,6 +37,17 @@ class Settings(BaseModel):
     codeforces_api_secret: SecretStr | None = None
     database_path: Path = Path("data/algolens.db")
     app_env: Literal["development", "test", "production"] = "development"
+    auth_master_key: SecretStr | None = None
+    auth_key_version: int = Field(default=1, ge=1)
+    auth_session_absolute_seconds: int = Field(
+        default=604_800, ge=300, le=2_592_000
+    )
+    auth_session_idle_seconds: int = Field(
+        default=86_400, ge=300, le=604_800
+    )
+    auth_cookie_name: str = Field(
+        default="algolens_session", pattern=r"^[A-Za-z0-9_-]{1,64}$"
+    )
 
     @field_validator("deepseek_api_key", mode="before")
     @classmethod
@@ -56,6 +69,36 @@ class Settings(BaseModel):
             return None
         return value
 
+    @field_validator("auth_master_key", mode="before")
+    @classmethod
+    def empty_auth_master_key_is_unconfigured(cls, value: Any) -> Any:
+        """Treat a blank server master key as disabled multi-user auth."""
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("auth_master_key")
+    @classmethod
+    def validate_auth_master_key(
+        cls, value: SecretStr | None
+    ) -> SecretStr | None:
+        """Require an exact 32-byte URL-safe Base64 master key."""
+        if value is None:
+            return None
+        try:
+            decoded = base64.urlsafe_b64decode(
+                value.get_secret_value().encode("ascii")
+            )
+        except (UnicodeEncodeError, binascii.Error, ValueError) as exc:
+            raise ValueError(
+                "AUTH_MASTER_KEY must be URL-safe Base64"
+            ) from exc
+        if len(decoded) != 32:
+            raise ValueError(
+                "AUTH_MASTER_KEY must decode to exactly 32 bytes"
+            )
+        return value
+
     @model_validator(mode="after")
     def require_complete_codeforces_credentials(self) -> Settings:
         """Reject a partial credential pair instead of silently changing mode."""
@@ -64,6 +107,19 @@ class Settings(BaseModel):
         ):
             raise ValueError(
                 "CODEFORCES_API_KEY and CODEFORCES_API_SECRET must be set together"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def require_idle_expiry_within_absolute_expiry(self) -> Settings:
+        """Prevent an idle session window longer than absolute lifetime."""
+        if (
+            self.auth_session_idle_seconds
+            > self.auth_session_absolute_seconds
+        ):
+            raise ValueError(
+                "AUTH_SESSION_IDLE_SECONDS must not exceed "
+                "AUTH_SESSION_ABSOLUTE_SECONDS"
             )
         return self
 
@@ -96,6 +152,11 @@ class Settings(BaseModel):
             and self.codeforces_api_secret is not None
         )
 
+    @property
+    def multi_user_enabled(self) -> bool:
+        """Return whether the ASGI authentication layer can be enabled."""
+        return self.auth_master_key is not None
+
 
 _ENV_TO_FIELD = {
     "DEEPSEEK_API_KEY": "deepseek_api_key",
@@ -109,6 +170,11 @@ _ENV_TO_FIELD = {
     "CODEFORCES_API_SECRET": "codeforces_api_secret",
     "DATABASE_PATH": "database_path",
     "APP_ENV": "app_env",
+    "AUTH_MASTER_KEY": "auth_master_key",
+    "AUTH_KEY_VERSION": "auth_key_version",
+    "AUTH_SESSION_ABSOLUTE_SECONDS": "auth_session_absolute_seconds",
+    "AUTH_SESSION_IDLE_SECONDS": "auth_session_idle_seconds",
+    "AUTH_COOKIE_NAME": "auth_cookie_name",
 }
 
 

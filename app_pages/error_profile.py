@@ -6,7 +6,13 @@ import streamlit as st
 
 from algolens.dashboard_service import DashboardServiceError
 from algolens.memory_service import MemoryService, MemoryServiceError
-from ui_common import get_dashboard_service, get_settings
+from ui_common import (
+    get_current_user,
+    get_dashboard_service,
+    get_settings,
+    render_actionable_error,
+    render_empty_state,
+)
 
 
 def _format_source_ids(source_ids: tuple[int, ...]) -> str:
@@ -18,7 +24,13 @@ def _format_source_ids(source_ids: tuple[int, ...]) -> str:
 
 settings = get_settings()
 dashboard_service = get_dashboard_service()
-memory_service = MemoryService(settings.database_path)
+current_user = get_current_user()
+memory_service = MemoryService(
+    settings.database_path,
+    owner_profile_id=(
+        current_user.profile_id if current_user is not None else None
+    ),
+)
 
 st.subheader("错误画像")
 st.caption(
@@ -32,17 +44,26 @@ try:
         profile = memory_service.build_error_profile(snapshot.profile.id)
         sources = memory_service.list_active_memory_records(snapshot.profile.id)
 except (DashboardServiceError, MemoryServiceError) as exc:
-    st.error(str(exc))
+    render_actionable_error(
+        str(exc),
+        next_step="按提示检查本地数据后刷新页面；必要时重新同步 Handle。",
+        title="错误画像读取失败",
+    )
     st.stop()
 
 if snapshot is None:
-    st.info("请先在侧边栏同步 Codeforces Handle。")
+    render_empty_state(
+        "还没有可用于建立错误画像的 Codeforces 数据。",
+        next_step="在侧边栏输入 Handle，并点击“同步最近提交”。",
+        title="尚未同步 Handle",
+    )
     st.stop()
 
 if profile.total_confirmed_errors == 0:
-    st.info(
-        "还没有已确认的错因。"
-        "完成一次题目复盘并确认诊断后，这里才会形成画像。"
+    render_empty_state(
+        "还没有已确认的错因，因此暂时不能形成个人错误画像。",
+        next_step="完成一次题目复盘，并确认或修改候选诊断。",
+        title="画像样本为空",
     )
     st.stop()
 
@@ -117,7 +138,11 @@ with right:
                 hide_index=True,
             )
         else:
-            st.info("近 60 天还没有可比较的已确认错因。")
+            render_empty_state(
+                "近 60 天还没有足够的已确认错因可比较。",
+                next_step="继续完成复盘并确认真实错因，趋势会自动更新。",
+                title="暂无趋势",
+            )
 
 with st.container(border=True):
     st.subheader("我的提交前检查清单")

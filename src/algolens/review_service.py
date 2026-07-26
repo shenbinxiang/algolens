@@ -211,9 +211,11 @@ class ReviewSessionService:
         self,
         database_path: str | Path,
         *,
+        owner_profile_id: int | None = None,
         now: Callable[[], datetime] | None = None,
     ) -> None:
         self._database_path = Path(database_path)
+        self._owner_profile_id = owner_profile_id
         self._now = now or (lambda: datetime.now(timezone.utc))
 
     def create_session(
@@ -224,6 +226,7 @@ class ReviewSessionService:
         """Create an active review from validated manual problem input."""
         if profile_id <= 0:
             raise ValueError("profile_id must be positive")
+        self._assert_profile_owned(profile_id)
         self._prepare_database()
         connection = self._connect()
         try:
@@ -256,6 +259,7 @@ class ReviewSessionService:
         """Load the profile default used when starting a new review."""
         if profile_id <= 0:
             raise ValueError("profile_id must be positive")
+        self._assert_profile_owned(profile_id)
         self._prepare_database()
         connection = self._connect()
         try:
@@ -278,6 +282,7 @@ class ReviewSessionService:
         """Load recent authenticated own submissions for local review prefill."""
         if profile_id <= 0:
             raise ValueError("profile_id must be positive")
+        self._assert_profile_owned(profile_id)
         self._prepare_database()
         connection = self._connect()
         try:
@@ -296,6 +301,7 @@ class ReviewSessionService:
         """Load the profile default used when starting a new review."""
         if profile_id <= 0:
             raise ValueError("profile_id must be positive")
+        self._assert_profile_owned(profile_id)
         self._prepare_database()
         connection = self._connect()
         try:
@@ -324,7 +330,12 @@ class ReviewSessionService:
         try:
             timestamp = self._get_utc_now()
             with connection:
-                session = ReviewSessionRepository(connection).update_thinking_mode(
+                sessions = ReviewSessionRepository(connection)
+                existing = sessions.get(session_id)
+                if existing is None:
+                    raise DatabaseError("active review session was not found")
+                self._assert_profile_owned(existing.profile_id)
+                session = sessions.update_thinking_mode(
                     session_id,
                     thinking_mode,
                     timestamp,
@@ -357,9 +368,12 @@ class ReviewSessionService:
         try:
             timestamp = self._get_utc_now()
             with connection:
-                session = ReviewSessionRepository(
-                    connection
-                ).update_learning_pace(
+                sessions = ReviewSessionRepository(connection)
+                existing = sessions.get(session_id)
+                if existing is None:
+                    raise DatabaseError("active review session was not found")
+                self._assert_profile_owned(existing.profile_id)
+                session = sessions.update_learning_pace(
                     session_id,
                     learning_pace,
                     timestamp,
@@ -381,6 +395,7 @@ class ReviewSessionService:
         """Restore the profile's latest active review after a page refresh."""
         if profile_id <= 0:
             raise ValueError("profile_id must be positive")
+        self._assert_profile_owned(profile_id)
         self._prepare_database()
         connection = self._connect()
         try:
@@ -614,16 +629,17 @@ class ReviewSessionService:
             for message in messages
         )
 
-    @staticmethod
     def _require_active_session(
+        self,
         repository: ReviewSessionRepository,
         session_id: int,
     ) -> ReviewSession:
-        session = repository.get(session_id)
+        session = repository.get(session_id, self._owner_profile_id)
         if session is None:
             raise ReviewSessionNotFoundError(
                 "复盘会话不存在，请重新选择题目。"
             )
+        self._assert_profile_owned(session.profile_id)
         if session.status != "active":
             raise ReviewSessionInactiveError(
                 "该复盘已经结束，不能继续操作。"
@@ -635,6 +651,7 @@ class ReviewSessionService:
         connection: sqlite3.Connection,
         session: ReviewSession,
     ) -> ReviewPageState:
+        self._assert_profile_owned(session.profile_id)
         messages = ReviewMessageRepository(connection).list_for_session(
             session.id
         )
@@ -643,6 +660,15 @@ class ReviewSessionService:
             messages=messages,
             pseudocode_unlocked=self._pseudocode_is_unlocked(messages),
         )
+
+    def _assert_profile_owned(self, profile_id: int) -> None:
+        if (
+            self._owner_profile_id is not None
+            and profile_id != self._owner_profile_id
+        ):
+            raise ReviewSessionNotFoundError(
+                "复盘会话不存在，请重新选择题目。"
+            )
 
     def _prepare_database(self) -> None:
         try:
@@ -678,6 +704,7 @@ class ReviewService:
         database_path: str | Path,
         client: TutorCompletionClient,
         *,
+        owner_profile_id: int | None = None,
         now: Callable[[], datetime] | None = None,
         prompt_dir: str | Path | None = None,
         timer: Callable[[], float] | None = None,
@@ -685,6 +712,7 @@ class ReviewService:
     ) -> None:
         self._database_path = Path(database_path)
         self._client = client
+        self._owner_profile_id = owner_profile_id
         self._now = now or (lambda: datetime.now(timezone.utc))
         self._prompt_dir = prompt_dir
         self._timer = timer or monotonic
@@ -764,6 +792,7 @@ class ReviewService:
             try:
                 memory_summaries = MemoryService(
                     self._database_path,
+                    owner_profile_id=self._owner_profile_id,
                     now=self._now,
                 ).retrieve_relevant_memories(
                     session_id
@@ -859,6 +888,13 @@ class ReviewService:
             sessions = ReviewSessionRepository(connection)
             session = sessions.get(session_id)
             if session is None:
+                raise ReviewSessionNotFoundError(
+                    "复盘会话不存在，请重新选择题目。"
+                )
+            if (
+                self._owner_profile_id is not None
+                and session.profile_id != self._owner_profile_id
+            ):
                 raise ReviewSessionNotFoundError(
                     "复盘会话不存在，请重新选择题目。"
                 )
